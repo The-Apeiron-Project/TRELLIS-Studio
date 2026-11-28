@@ -42,12 +42,18 @@ $taskRequired+=@('server_app.py','server_runtime.py','server_store.py','server_s
     'installer/windows/Configure-Server.ps1','web/server.html','web/server.css','web/server.js','web/server-shell.js','docs/SERVER.md')
 $taskRequired+=@('installer/windows/StudioTray.cs','installer/windows/Build-Tray.ps1','installer/windows/Server-Control.ps1',
     'installer/windows/Tray-Control.ps1','installer/windows/Configure-Firewall.ps1','installer/install_caddy.py','installer/caddy-manifest.json','installer/audit_public.py')
-$taskRequired+=@('generated_animations.py','generated_animation_api.py','generated_animation_runtime.py',
+$taskRequired+=@('generated_animations.py','generated_creature_motion.py','generated_bound_preview.py','generated_animation_api.py','generated_animation_runtime.py',
     'generated_animation_runner.py','generated_animation_worker.py','generated_motion.py',
+    'unimate_runtime.py','unimate_rig.py','unimate_runner.py',
     'web/personal-animation-library.js','web/personal-animation-previews.js','web/personal-animation.css',
     'web/generation-wait.js','web/generation-wait.css','docs/MOTION_GENERATION.md')
+$taskRequired+=@('creature_preset_catalogue.py','web/creature-preset-gallery.js','animations/creature-previews/quadruped.glb',
+    'animations/creature-previews/bird.glb','animations/creature-previews/jellyfish.glb',
+    'animations/creature-previews/serpentine.glb','animations/creature-previews/NOTICE.md')
 $taskRequired+=@('Install Kimodo.cmd','installer/install_kimodo.py','installer/kimodo-manifest.json',
     'installer/kimodo_install_common.py','installer/kimodo_install_linux.py','installer/windows/Install-Kimodo.ps1')
+$taskRequired+=@('installer/install_unimate.py','installer/unimate-manifest.json','installer/unimate_install_linux.py',
+    'installer/requirements-unimate.lock.json','installer/install_unirig.sh')
 $taskRequired+=@('texture_projection.py','baked_game_copy.py','game_bake_blender.py','model_finishing_api.py',
     'model_finishing_worker.py','web/texture-projection.js','web/texture-projection-geometry.js',
     'web/texture-projection-auto-align.js','web/texture-projection.css',('docs/RELEASE_'+$taskPackage.version+'.md'))
@@ -64,6 +70,8 @@ $taskRequired+=@('installer/install_topos.py','installer/requirements-topos.txt'
     'face_refine_api.py','face_refine_engine.py','face_refine_geometry.py','face_refine_transfer.py','face_refine_worker.py',
     'face_projection.py','web/face-refine.js','web/face-relief-preview.js','web/face-crop.js','web/face-refine.css','docs/FACE_REFINEMENT.md')
 $taskRequired+=@('studio_release.py','web/release-notification.css','web/release-notification.js')
+$taskRequired+=@('rig_refinement.py','rig_refinement_api.py','rig_refinement_worker.py',
+    'web/rig-refinement.js','web/rig-refinement-viewer.js','web/rig-refinement.css')
 $taskRequired+=@('native_high_detail.py','native_high_detail_quant.py','native_high_detail_portable.py',
     'native_workflow_options.py','native_workflows/high_detail_native.json','native_workflows/game_asset_native.json',
     'native_workflows/CITY96-APACHE-2.0.txt','docs/NATIVE_PROFILES.md')
@@ -75,6 +83,7 @@ $taskRequired+=@('native_ultratex/dependencies.py','native_ultratex/options.py',
 $taskRequired+=@('rig_profiles_blender.py','creature_rig.py','creature_motion.py','creature_verification.py',
     'UniRig/apply-creature.py','web/creature-rig-editor.js','web/creature-rig-viewer.js',
     'creature_motion_edit.py','web/creature-motions.js')
+$taskRequired+=@('creature_rig_detection.py','quadruped_walk.py')
 $taskRequired+=@('collection_preview.py','collection_preview_renderer.py','web/collection-previews.js',
     'web/collection-preview-capture.js','web/collection-preview-render.js')
 $taskRequired+=@('figure_master_repair.py','ultratex_runtime.py','ultratex_worker.py','web/texture-methods.js',

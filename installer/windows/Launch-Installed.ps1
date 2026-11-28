@@ -1,10 +1,13 @@
 param(
-    [ValidateSet('Workshop','PrepareWorkshop','Generation','Rig','Pixal3D','Kimodo','Full','Retry','Stop','Server','ServerSetup','ConfigureServer','StopServer')]
+    [ValidateSet('Workshop','PrepareWorkshop','Generation','Rig','Pixal3D','Kimodo','UniMate','Full','Retry','Stop','Server','ServerSetup','ConfigureServer','StopServer')]
     [string]$Mode='Workshop',
     [switch]$NoBrowser,
     [switch]$FullStudio,
     [switch]$WithKimodo,
     [switch]$AcceptKimodoModelLicenses,
+    [switch]$WithUniMate,
+    [switch]$AcceptUniMateModelLicenses,
+    [switch]$SkipUniMate,
     [switch]$AcceptHi3dModelLicenses,
     [switch]$SkipHi3d,
     [switch]$AcceptMultiviewTextureModelLicenses,
@@ -71,9 +74,9 @@ if (-not $taskNeedsWorkshop) {
         }
     } catch { $taskNeedsWorkshop=$true }
 }
-$taskGuided=$Guided -or $Mode -eq 'Retry' -or ($taskGuidedInstall -and $Mode -in @('PrepareWorkshop','ServerSetup','Generation','Rig','Pixal3D','Kimodo','Full'))
+$taskGuided=$Guided -or $Mode -in @('Retry','UniMate') -or $WithUniMate -or ($taskGuidedInstall -and $Mode -in @('PrepareWorkshop','ServerSetup','Generation','Rig','Pixal3D','Kimodo','Full'))
 $taskGuidedStatus=0
-if ($Mode -ne 'Workshop' -or $taskNeedsWorkshop -or $WithKimodo) {
+if ($Mode -ne 'Workshop' -or $taskNeedsWorkshop -or $WithKimodo -or $WithUniMate) {
     & (Join-Path $PSScriptRoot 'check-idle.ps1') -InstallRoot $taskRoot -IgnoreCurrentProcess -IgnoreTray:$taskGuided
     $taskLockPath=Join-Path $taskRoot '.component-install.lock'
     try { $taskLock=[IO.File]::Open($taskLockPath,'OpenOrCreate','ReadWrite','None') }
@@ -92,6 +95,7 @@ if ($Mode -ne 'Workshop' -or $taskNeedsWorkshop -or $WithKimodo) {
                     'Rig' {'unirig'}
                     'Pixal3D' {'pixal3d'}
                     'Kimodo' {'kimodo'}
+                    'UniMate' {'unimate'}
                     'ServerSetup' {if ($FullStudio) {'trellis,pixal3d,unirig'}}
                 }
             }
@@ -100,6 +104,7 @@ if ($Mode -ne 'Workshop' -or $taskNeedsWorkshop -or $WithKimodo) {
                 InstallRoot=$taskRoot; RequestedComponents=$Components; BlenderPath=$BlenderPath; GpuUuid=$GpuUuid
                 WslDistribution=$WslDistribution; Retry=($Mode -eq 'Retry'); NeedsWorkshop=$taskNeedsWorkshop
                 WithKimodo=$WithKimodo; AcceptKimodoModelLicenses=$AcceptKimodoModelLicenses
+                WithUniMate=$WithUniMate; AcceptUniMateModelLicenses=$AcceptUniMateModelLicenses; SkipUniMate=$SkipUniMate
                 AcceptHi3dModelLicenses=$AcceptHi3dModelLicenses; SkipHi3d=$SkipHi3d
                 AcceptMultiviewTextureModelLicenses=$AcceptMultiviewTextureModelLicenses
                 SkipMultiviewTexture=$SkipMultiviewTexture

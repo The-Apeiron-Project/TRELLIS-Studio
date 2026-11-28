@@ -120,6 +120,17 @@ The CPU installer downloads pinned [Zig](https://ziglang.org/) (MIT), [CMake](ht
 
 Generated-motion previews reuse the separately credited Quaternius CC0 mannequin when installed, with a procedural preview fallback. No personal character mesh is bundled for this feature.
 
+### UniMate
+
+Windows Setup can separately download the optional [UniMate source](https://github.com/Friedrich-M/UniMate/tree/b78c7807df7cf4231d4e67f8d0ece29c5e11025b)
+(MIT, Copyright 2026 Linzhan Mou) and the [UniML3D v3 checkpoint](https://huggingface.co/Linzhan/UniMate/tree/174fc755ec248d0c98f27759b7a95648e7f05905).
+The checkpoint is licensed under [CC BY-NC 4.0](https://huggingface.co/Linzhan/UniMate/blob/174fc755ec248d0c98f27759b7a95648e7f05905/LICENSE).
+The runtime separately retrieves [Google FLAN-T5 base](https://huggingface.co/google/flan-t5-base/tree/7bcac572ce56db69c1ea7c8af255c5d7c9672fc2)
+(Apache-2.0) and [OpenAI CLIP source](https://github.com/openai/CLIP/tree/d05afc436d78f1c48dc0dbf8e5980a9d471f35f6)
+(MIT, Copyright 2021 OpenAI), as well as the [Motion dependency](https://github.com/inbar-2344/Motion/tree/ac236251f90e5ca37c444c53ad383fc85de6d833) referenced by UniMate.
+These downloads are absent from the Studio source distribution and the Setup executable. See the
+[creature preview credits](animations/creature-previews/NOTICE.md) for the bundled reference rigs.
+
 ## Optional Hi3D refinement
 
 **Powered by Hi3D 1.0.** Hi3D is licensed under the [Hi3D Open License Agreement Version 1.0](licenses/Hi3D-1.0-LICENSE.md). Copyright © 2026 OCEANO HK HOLDING LIMITED. Hi3D trademarks belong to OCEANO HK HOLDING LIMITED or its applicable affiliate(s).

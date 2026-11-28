@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchTextureProjectionCamera, readReferenceSilhouette } from '../web/texture-projection-auto-align.js';
+import { inferFrontYaw, matchTextureProjectionCamera, projectionWorldPose, readReferenceSilhouette } from '../web/texture-projection-auto-align.js';
 
 const front = { view: 'front', projection: 'orthographic', yaw: 0, pitch: 0, roll: 0, fov: 35 };
 
@@ -99,6 +99,28 @@ test('identical silhouettes and flat color leave direction ambiguous', async () 
     assert.equal(result.applied, false);
     assert.equal(result.reason, 'ambiguous');
     assert.ok(result.silhouette > .96);
+});
+
+test('front follows a distinct reference across different horizontal model axes', () => {
+    const sampleYaw = yaw => renderFixture({ ...front, yaw });
+    for (const angle of [0, 90, 180, -90]) {
+        assert.equal(inferFrontYaw(sampleYaw(angle), sampleYaw), angle);
+    }
+    const identical = rectangle(100, 90, 10, 25, 70, 55);
+    assert.equal(inferFrontYaw(identical, () => identical), null);
+    const opaque = rectangle(100, 90, 0, 0, 100, 90);
+    assert.equal(inferFrontYaw(opaque, () => { throw Error('Opaque reference should skip rendering'); }), null);
+});
+
+test('relative camera presets produce the corresponding world bake camera', () => {
+    assert.equal(projectionWorldPose(front, 0), front);
+    assert.deepEqual(projectionWorldPose(front, 90), { ...front, view: 'right', yaw: 90 });
+    assert.deepEqual(projectionWorldPose({ ...front, view: 'back', yaw: 180 }, 90),
+        { ...front, view: 'left', yaw: -90 });
+    assert.deepEqual(projectionWorldPose({ ...front, view: 'top', pitch: 90 }, 90),
+        { ...front, view: 'custom', pitch: 90, yaw: 90 });
+    const orbit = { ...front, view: 'custom', projection: 'perspective', yaw: 5, pitch: 12, roll: -8 };
+    assert.deepEqual(projectionWorldPose(orbit, -90), { ...orbit, yaw: -85 });
 });
 
 test('distinct surface colors can distinguish the rear from an identical front silhouette', async () => {

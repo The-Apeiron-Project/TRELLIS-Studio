@@ -1,0 +1,314 @@
+"""CPU regression tests for quadruped and bird rig classification."""
+import copy
+import math
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from creature_rig_detection import detect_creature_draft, detect_creature_glb
+
+
+def bone(name, parent, x, y, z):
+    return dict(name=name, parent=parent, head=[x, y, z], tail=[x, y + .12, z])
+
+
+def stand(*, generic=True, two_nodes=False):
+    bones = [bone('root', None, 0., 1.02, 0.)]
+    labels = {}
+    for front, label in ((-1, 'hind'), (1, 'front')):
+        for lateral, side in ((-1, 'right'), (1, 'left')):
+            group = f'{label}_{side}'
+            index = len(bones)
+            name = f'bone_{index}' if generic else group
+            x, z = .36 * lateral, .65 * front
+            bones.append(bone(name, 'root', x, .90, z))
+            parent = name
+            if not two_nodes:
+                parent = name + '_middle'
+                bones.append(bone(parent, name, x, .48, z - .08))
+            bones.append(bone(name + '_end', parent, x, .04, z))
+            labels[group] = list(range(index, len(bones)))
+    bones.extend([bone('bone_neck', 'root', 0., 1.06, .78),
+                  bone('bone_end' if generic else 'head', 'bone_neck', 0., 1.28, 1.08)])
+    return bones, labels
+
+
+def bird(*, generic=True, feet=True):
+    bones = [bone('trunk', None, 0., .67, 0.)]
+    wings, legs = {}, {}
+    for sign, side in ((1, 'left'), (-1, 'right')):
+        index = len(bones)
+        base, bend, tip = (f'{side}_wing_{part}' for part in ('base', 'bend', 'tip'))
+        bones.extend([bone(base, 'trunk', sign * .23, .70, .03),
+                      bone(bend, base, sign * .69, .78, .02),
+                      bone(tip, bend, sign * 1.15, .75, -.09)])
+        wings[side] = list(range(index, len(bones)))
+        if feet:
+            index = len(bones)
+            knee, ankle = f'{side}_leg', f'{side}_foot'
+            bones.extend([bone(knee, 'trunk', sign * .13, .23, -.01),
+                          bone(ankle, knee, sign * .16, .03, .08)])
+            legs[side] = list(range(index, len(bones)))
+    bones.extend([bone('neck', 'trunk', 0., .80, .24),
+                  bone('head', 'neck', 0., 1.04, .46),
+                  bone('beak', 'head', 0., .97, .67),
+                  bone('tail', 'trunk', 0., .58, -.59)])
+    if generic:
+        aliases = {entry['name']: f'joint_{index}' for index, entry in enumerate(bones)}
+        for entry in bones:
+            entry['name'] = aliases[entry['name']]
+            entry['parent'] = aliases.get(entry['parent'])
+    return bones, wings, legs
+
+
+def as_document(bones, *, rotate_deg=0, scale=1., translate=None):
+    """Represent identical joint data beneath a non-joint glTF transform."""
+    theta = math.radians(rotate_deg) * .5
+    wrapper = dict(name='scene_wrapper', rotation=[0., math.sin(theta), 0., math.cos(theta)],
+                   scale=[scale] * 3, translation=translate or [0., 0., 0.], children=[1])
+    nodes = [wrapper]
+    ids = {entry['name']: index + 1 for index, entry in enumerate(bones)}
+    joint_heads = {entry['name']: np.array(entry['head']) for entry in bones}
+    for entry in bones:
+        parent = entry['parent']
+        offset = (joint_heads[entry['name']] - joint_heads[parent]
+                  if parent else joint_heads[entry['name']])
+        nodes.append(dict(name=entry['name'], children=[], translation=offset.tolist()))
+        if parent:
+            nodes[ids[parent]]['children'].append(ids[entry['name']])
+    return dict(nodes=nodes, skins=[dict(joints=list(ids.values()))],
+                scenes=[dict(nodes=[0])])
+
+
+class CreatureRigDetectionTest(unittest.TestCase):
+    def test_generic_quadruped_four_roles_and_signed_axis(self):
+        bones, expected = stand()
+        result = detect_creature_draft(bones)
+        self.assertEqual(result['family'], 'quadruped')
+        self.assertEqual(result['status'], 'detected')
+        self.assertEqual(result['legs'], expected)
+        np.testing.assert_allclose(result['forward'], [0., 0., 1.])
+        self.assertEqual(result['evidence']['orientation'], 'rising central neck chain')
+
+    def test_two_real_joint_chains_need_no_invented_tips(self):
+        bones, expected = stand(two_nodes=True)
+        for path in expected.values():
+            bones[path[-1]]['tail'][1] = -.46
+        result = detect_creature_draft(bones)
+        self.assertEqual(result['legs'], expected)
+        self.assertEqual(result['evidence']['minimum_chain_joints'], 2)
+
+    def test_blender_z_up_equivalent_to_studio_gltf_draft(self):
+        bones, expected = stand()
+        for entry in bones:
+            for key in ('head', 'tail'):
+                x, y, z = entry[key]
+                entry[key] = [x, -z, y]
+        result = detect_creature_draft(bones, coordinate_system='blender')
+        self.assertEqual(result['legs'], expected)
+        np.testing.assert_allclose(result['forward'], [0., -1., 0.])
+        self.assertEqual(result['up'], [0., 0., 1.])
+
+    def test_glb_world_space_wrapper_scale_yaw_and_translation(self):
+        bones, expected = stand(generic=False)
+        document = as_document(bones, rotate_deg=63, scale=.02, translate=[2., 3., -1.])
+        result = detect_creature_glb(document)
+        self.assertEqual(result['family'], 'quadruped')
+        self.assertEqual(result['legs'], {role: [index + 1 for index in chain]
+                                          for role, chain in expected.items()})
+        np.testing.assert_allclose(result['forward'], [math.sin(math.radians(63)), 0.,
+                                                      math.cos(math.radians(63))], atol=1e-7)
+        self.assertEqual(result['up'], [0., 1., 0.])
+
+    def test_upper_surface_can_confirm_or_conflict_with_joint_orientation(self):
+        bones, expected = stand()
+        document = as_document(bones)
+        surface = np.asarray([[x, 0., z] for x in (-.36, .36) for z in np.linspace(-.7, .7, 20)]
+                             + [[x, 1.22, z] for x in np.linspace(-.14, .14, 8)
+                                for z in np.linspace(.82, 1.16, 12)])
+        result = detect_creature_glb(document, surface_points=surface)
+        self.assertEqual(result['status'], 'detected')
+        self.assertEqual(result['evidence']['surface_orientation'], 'consistent')
+        self.assertEqual(len(result['legs']), len(expected))
+        surface[:, 2] *= -1
+        result = detect_creature_glb(document, surface_points=surface)
+        self.assertEqual(result['status'], 'ambiguous')
+        self.assertEqual(result['evidence']['surface_orientation'], 'conflicting')
+        self.assertIsNone(result['forward'])
+        self.assertEqual(result['legs'], {})
+
+    def test_uninformative_surface_does_not_invent_orientation(self):
+        bones, _ = stand()
+        document = as_document(bones[:-2])
+        dense_head = np.asarray([[0., y, z] for y in np.linspace(.85, 1.25, 16)
+                                 for z in np.linspace(.9, 1.2, 8)])
+        result = detect_creature_glb(document, surface_points=dense_head)
+        self.assertEqual(result['status'], 'ambiguous')
+        self.assertIsNone(result['forward'])
+
+    def test_multi_toe_paw_resolves_to_shared_distal_joint(self):
+        bones, expected = stand()
+        for path in expected.values():
+            paw = bones[path[-1]]
+            x, _, z = paw['head']
+            for number in (-1, 1):
+                bones.append(bone(f"{paw['name']}_toe_{number}", paw['name'],
+                                  x + number * .03, .015, z + .05))
+        self.assertEqual(detect_creature_draft(bones)['legs'], expected)
+
+    def test_ambiguous_orientation_with_symmetric_body_and_no_head(self):
+        bones, _ = stand()
+        result = detect_creature_draft(bones[:-2])
+        self.assertEqual(result['status'], 'ambiguous')
+        self.assertEqual(result['evidence']['support_chains'], 4)
+        self.assertEqual(result['legs'], {})
+        self.assertIsNone(result['forward'])
+
+    def test_conflicting_named_ends(self):
+        bones, _ = stand(generic=False)
+        bones[-2]['head'][2] *= -1
+        bones[-1]['head'][2] *= -1
+        result = detect_creature_draft(bones)
+        self.assertEqual(result['status'], 'ambiguous')
+        self.assertEqual(result['legs'], {})
+
+    def test_biped_and_bird_do_not_acquire_four_legs(self):
+        bones, _ = stand(generic=False)
+        wing = [bone(f'wing_base_{side}', 'root', .2 * side, 1.08, .15) for side in (-1, 1)]
+        tips = [bone(f'wing_tip_{side}', f'wing_base_{side}', 1.2 * side, 1.20, .27) for side in (-1, 1)]
+        for wings in ([], wing + tips):
+            with self.subTest(wings=bool(wings)):
+                biped = [entry for entry in bones if not entry['name'].startswith('front_')]
+                result = detect_creature_draft(biped + wings)
+                self.assertEqual(result['status'], 'unsupported')
+                self.assertEqual(result['evidence']['support_chains'], 2)
+
+    def test_generic_bird_returns_two_wings_and_short_supports(self):
+        bones, wings, legs = bird()
+        result = detect_creature_draft(bones)
+        self.assertEqual(result['status'], 'detected')
+        self.assertEqual(result['family'], 'bird')
+        self.assertEqual(result['wings'], wings)
+        self.assertEqual(result['legs'], legs)
+        self.assertTrue(result['evidence']['short_supports'])
+        np.testing.assert_allclose(result['forward'], [0., 0., 1.])
+
+    def test_bird_world_axes_rotated_and_joint_ids_from_glb(self):
+        bones, wings, legs = bird(generic=False)
+        angle = 111
+        result = detect_creature_glb(as_document(bones, rotate_deg=angle, scale=.07, translate=[1., .5, 2.]))
+        self.assertEqual(result['family'], 'bird')
+        for key, expected in (('wings', wings), ('legs', legs)):
+            self.assertEqual(result[key], {role: [index + 1 for index in chain] for role, chain in expected.items()})
+        np.testing.assert_allclose(result['forward'], [math.sin(math.radians(angle)), 0.,
+                                                       math.cos(math.radians(angle))], atol=1e-7)
+
+    def test_bird_without_feet_needs_distinct_raised_head_and_tail(self):
+        bones, wings, _ = bird(feet=False)
+        result = detect_creature_draft(bones)
+        self.assertEqual(result['family'], 'bird')
+        self.assertEqual(result['wings'], wings)
+        self.assertEqual(result['legs'], {})
+        self.assertNotEqual(detect_creature_draft(bones[:-1])['family'], 'bird')
+
+    def test_symmetric_wings_without_forward_evidence_are_ambiguous(self):
+        bones, _, _ = bird()
+        result = detect_creature_draft(bones[:-4])
+        self.assertEqual(result['status'], 'ambiguous')
+        self.assertEqual(result['evidence']['candidate_family'], 'bird')
+        self.assertIsNone(result['forward'])
+        self.assertEqual(result['wings'], {})
+
+    def test_shortened_single_wing_does_not_yield_bilateral_classification(self):
+        bones, wings, _ = bird()
+        for index in wings['left']:
+            for key in ('head', 'tail'):
+                bones[index][key][0] *= .5
+        result = detect_creature_draft(bones)
+        self.assertNotEqual(result['family'], 'bird')
+
+    def test_surface_can_reject_an_inverted_bird_profile(self):
+        bones, _, _ = bird()
+        plane = [[x, .03, z] for x in (-.16, .16) for z in np.linspace(-.2, .2, 20)]
+        high_head = [[x, 1.04, z] for x in np.linspace(-.08, .08, 8) for z in np.linspace(-.66, -.45, 12)]
+        result = detect_creature_glb(as_document(bones), surface_points=np.asarray(plane + high_head))
+        self.assertEqual(result['status'], 'ambiguous')
+        self.assertEqual(result['evidence']['surface_orientation'], 'conflicting')
+
+    def test_generic_humanoid_t_pose_with_tail_does_not_become_bird(self):
+        bones, wings, legs = bird()
+        for path in legs.values():
+            for key in ('head', 'tail'):
+                bones[path[0]][key][1] += .38
+        for path in wings.values():
+            for index in path:
+                for key in ('head', 'tail'):
+                    bones[index][key][1] += .05
+        result = detect_creature_draft(bones)
+        self.assertNotEqual(result['family'], 'bird')
+
+    def test_long_legs_require_a_separate_forward_chest_and_raised_head(self):
+        bones, wings, legs = bird(generic=False)
+        for chain in legs.values():
+            upper, lower = (bones[index] for index in chain)
+            for key in ('head', 'tail'):
+                upper[key][1] += .4
+                upper[key][2] -= .42
+                lower[key][2] -= .42
+        result = detect_creature_draft(bones)
+        self.assertEqual(result['family'], 'bird')
+        self.assertEqual(result['wings'], wings)
+        self.assertEqual(result['legs'], legs)
+        self.assertFalse(result['evidence']['short_supports'])
+        for chain in legs.values():
+            for index in chain:
+                for key in ('head', 'tail'):
+                    bones[index][key][2] += .42
+        self.assertNotEqual(detect_creature_draft(bones)['family'], 'bird')
+
+    def test_central_spine_parent_is_excluded_from_the_wing(self):
+        bones, wings, _ = bird(generic=False)
+        bones.append(bone('shoulder_line', 'trunk', 0., .71, .03))
+        bones[wings['right'][0]]['parent'] = 'shoulder_line'
+        next(entry for entry in bones if entry['name'] == 'neck')['parent'] = 'shoulder_line'
+        result = detect_creature_draft(bones)
+        self.assertEqual(result['family'], 'bird')
+        self.assertEqual(result['wings'], wings)
+
+    def test_four_supports_plus_lateral_branches_is_ambiguous(self):
+        bones, _ = stand()
+        for side in (-1, 1):
+            bones.extend([bone(f'wing_base_{side}', 'root', .32 * side, 1.08, .15),
+                          bone(f'wing_tip_{side}', f'wing_base_{side}', 1.2 * side, 1.26, .27)])
+        result = detect_creature_draft(bones)
+        self.assertEqual(result['status'], 'ambiguous')
+        self.assertEqual(result['legs'], {})
+
+    def test_serpentine_and_radial_skeletons(self):
+        snake = [bone('root', None, 0., .2, 0.)]
+        for index in range(10):
+            snake.append(bone(f'depth_{index}', snake[-1]['name'], 0., .1, .3 + index * .14))
+        self.assertEqual(detect_creature_draft(snake)['status'], 'unsupported')
+        radial = [bone('root', None, 0., 1., 0.)]
+        for index in range(6):
+            angle = math.tau * index / 6
+            x, z = .5 * math.cos(angle), .5 * math.sin(angle)
+            radial.extend([bone(f'tentacle_{index}', 'root', x, .8, z),
+                           bone(f'last_{index}', f'tentacle_{index}', x, 0., z)])
+        result = detect_creature_draft(radial)
+        self.assertEqual(result['status'], 'ambiguous')
+        self.assertEqual(result['evidence']['support_chains'], 6)
+        self.assertEqual(result['family'], 'unknown')
+
+    def test_multiple_skins_are_unsupported(self):
+        document = as_document(stand()[0])
+        document['skins'].append(copy.deepcopy(document['skins'][0]))
+        self.assertEqual(detect_creature_glb(document)['status'], 'unsupported')
+
+
+if __name__ == '__main__':
+    unittest.main()

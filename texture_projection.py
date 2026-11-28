@@ -695,6 +695,8 @@ def _project_view(reference, options, atlas, geometry, coverage, *, capture, pro
         depth -= depth_tolerance
     ref_linear = _linear(ref[..., :3])
     ref_alpha = ref[..., 3].astype(np.float32) / 255
+    # Filter premultiplied linear RGB so hidden colors cannot bleed into a cutout edge.
+    ref_linear *= ref_alpha[..., None]
     if capture:
         # Compact samples keep two 4K views in memory. Work in float32 when blending.
         picture = np.zeros((height, width, 3), dtype=np.uint16)
@@ -739,7 +741,8 @@ def _project_view(reference, options, atlas, geometry, coverage, *, capture, pro
                 facing = -np.einsum('...i,...i->...', normal, point) / np.linalg.norm(point, axis=-1)
             alpha *= _smooth(.15, .65, facing) * options['opacity']
             sx, sy = sample[..., 0] * ref.shape[1] - .5, sample[..., 1] * ref.shape[0] - .5
-            alpha *= map_coordinates(ref_alpha, [sy, sx], order=1, mode='nearest')
+            sample_alpha = map_coordinates(ref_alpha, [sy, sx], order=1, mode='nearest')
+            alpha *= sample_alpha
             # Match the stored weights for fusion and keep the original single-view cutoff.
             mask_alpha = alpha.astype(np.float32) if capture else alpha
             eligible = inside & mask & (mask_alpha > MIN_SAMPLE_ALPHA)
@@ -755,6 +758,7 @@ def _project_view(reference, options, atlas, geometry, coverage, *, capture, pro
             if not eligible.any():
                 continue
             colors = np.stack([map_coordinates(ref_linear[..., c], [sy, sx], order=1, mode='nearest') for c in range(3)], axis=-1)
+            np.divide(colors, sample_alpha[..., None], out=colors, where=sample_alpha[..., None] > 0)
             if capture:
                 picture[region][eligible] = np.rint(colors[eligible] * LINEAR_RGB_MAX)
                 angle_weight[region][eligible] = .2 + .8 * facing[eligible] ** 2

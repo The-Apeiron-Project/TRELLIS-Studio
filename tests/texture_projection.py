@@ -156,6 +156,18 @@ class TextureProjectionTests(unittest.TestCase):
         self.assertFalse(np.any(new[15:110, 145:235, :3]))  # Separate back-face UV island.
         self.assertEqual(int(new[192, 192, 0]), 188)  # Visible strip itself receives the reference.
 
+    def test_cutout_edges_do_not_pick_up_color_from_transparent_pixels(self):
+        reference = np.full((4, 4, 4), 255, dtype=np.uint8)
+        reference[:, 0, 3] = 0
+        for hidden_rgb, name in [((0, 0, 0), 'black'), ((255, 0, 255), 'magenta')]:
+            reference[:, 0, :3] = hidden_rgb
+            Image.fromarray(reference).save(self.reference)
+            projection.project_texture(self.source, self.reference, self.root / (name + '.glb'),
+                                       options=options(opacity=1))
+        black = color(self.root / 'black.glb')
+        self.assertTrue(((black[..., 0] > 0) & (black[..., 0] < 255)).any())
+        np.testing.assert_array_equal(black, color(self.root / 'magenta.glb'))
+
     def test_missing_vertex_directions_are_derived_without_modifying_the_glb(self):
         fixture(self.source, opposing_faces=True)
         self.run_projection()

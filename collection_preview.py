@@ -1,6 +1,7 @@
 """Persistent clay and textured Collection thumbnails, derived from published GLBs."""
 
 import asyncio
+from functools import lru_cache
 from io import BytesIO
 import logging
 import os
@@ -16,8 +17,7 @@ from studio_workspace import ID, read
 
 LOG = logging.getLogger('trellis.collection')
 MODES = ('textured', 'clay')
-RECIPE = 'v1'
-ARCHIVE = re.compile(r'[a-f0-9]{32}-v[0-9]+-[a-f0-9]+-[a-f0-9]+\.zip')
+ARCHIVE = re.compile(r'[a-f0-9]{32}-v[0-9]+-[a-f0-9]+-[a-f0-9]+(?:-[a-f0-9]+-[a-f0-9]+)?\.zip')
 MAX_WEBP_BYTES = 512 * 1024
 
 
@@ -28,7 +28,12 @@ def revision_for(folder):
             return None
         info = source.stat()
         if info.st_size > 0 and source.is_file():
-            return f'{RECIPE}-{info.st_mtime_ns:x}-{info.st_size:x}'
+            stamp = f'{info.st_mtime_ns:x}-{info.st_size:x}'
+            reference = folder / 'input.png'
+            if reference.is_file() and not reference.is_symlink():
+                ref = reference.stat()
+                return f'v2-{stamp}-{ref.st_mtime_ns:x}-{ref.st_size:x}'
+            return f'v1-{stamp}'
     except OSError:
         pass
     return None
@@ -38,6 +43,15 @@ def archive_path(cache, folder, revision):
     return cache / f'{folder.name}-{revision}.zip'
 
 
+def _compatible_revisions(revision):
+    if revision is None:
+        return ()
+    if revision.startswith('v2-'):
+        _, model_time, model_size, _ = revision.split('-', 3)
+        return revision, f'v1-{model_time}-{model_size}'
+    return (revision,)
+
+
 def published(folder):
     try:
         return (read(folder / 'status.json', {}) or {}).get('state') == 'done'
@@ -45,16 +59,33 @@ def published(folder):
         return False
 
 
+@lru_cache(maxsize=1024)
+def _preview_yaw(archive):
+    with ZipFile(archive) as contents:
+        value = contents.comment
+    return int(value) if value in (b'0', b'90', b'180', b'-90') else None
+
+
 def preview_record(cache, folder):
-    revision = revision_for(folder)
-    if revision and archive_path(cache, folder, revision).is_file():
+    for revision in _compatible_revisions(revision_for(folder)):
+        archive = archive_path(cache, folder, revision)
+        if not archive.is_file() or archive.is_symlink():
+            continue
         prefix = f'/api/v1/models/{folder.name}/collection-preview/{revision}'
-        return {mode + '_url': f'{prefix}/{mode}.webp' for mode in MODES}
+        record = {mode + '_url': f'{prefix}/{mode}.webp' for mode in MODES}
+        if revision.startswith('v2-'):
+            try:
+                yaw = _preview_yaw(archive)
+            except (OSError, BadZipFile):
+                continue
+            if yaw is not None:
+                record['front_yaw'] = yaw
+        return record
     return None
 
 
 def preview_image(cache, folder, revision, mode):
-    if mode not in MODES or revision_for(folder) != revision or not published(folder):
+    if mode not in MODES or revision not in _compatible_revisions(revision_for(folder)) or not published(folder):
         return None
     try:
         path = archive_path(cache, folder, revision)
@@ -69,9 +100,11 @@ def preview_image(cache, folder, revision, mode):
     return None
 
 
-def preview_archive(images):
+def preview_archive(images, front_yaw=None):
     output = BytesIO()
     with ZipFile(output, 'w') as archive:
+        if front_yaw in (0, 90, 180, -90):
+            archive.comment = str(front_yaw).encode('ascii')
         for mode, image in zip(MODES, images, strict=True):
             if not (12 < len(image) <= MAX_WEBP_BYTES and image[:4] == b'RIFF' and image[8:12] == b'WEBP'):
                 raise ValueError('Invalid WebP collection preview.')
@@ -91,11 +124,15 @@ def save_preview(cache, folder, revision, content):
         try:
             output.write(content)
             output.close()
+            if revision_for(folder) != revision or not published(folder):
+                return False
             staged.replace(target)
         finally:
             staged.unlink(missing_ok=True)
+    # Keep the matching v1 pair readable for cards already using those URLs.
+    keep = {archive_path(cache, folder, item) for item in _compatible_revisions(revision)}
     for previous in cache.glob(f'{folder.name}-*.zip'):
-        if previous != target and ARCHIVE.fullmatch(previous.name):
+        if previous not in keep and ARCHIVE.fullmatch(previous.name):
             try:
                 previous.unlink()
             except OSError:
@@ -149,10 +186,10 @@ class CollectionPreviews:
             await self.task
 
     async def render(self, folder):
-        from collection_preview_renderer import render_collection_preview
+        from collection_preview_renderer import render_collection_card
 
         render_cancel = Event()
-        render = asyncio.create_task(asyncio.to_thread(render_collection_preview, folder / 'model.glb', cancel=render_cancel))
+        render = asyncio.create_task(asyncio.to_thread(render_collection_card, folder / 'model.glb', cancel=render_cancel))
         while not render.done():
             await asyncio.wait({render}, timeout=0.25)
             if self.cancel.is_set() or self.busy():
@@ -160,7 +197,8 @@ class CollectionPreviews:
         if render_cancel.is_set():
             await asyncio.gather(render, return_exceptions=True)
             return None
-        return preview_archive(render.result())
+        images, front_yaw = render.result()
+        return preview_archive(images, front_yaw)
 
     async def run(self):
         failed = {}

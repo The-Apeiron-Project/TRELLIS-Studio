@@ -28,6 +28,7 @@ $links=@(
     @{ Name=$rigLabel; Arguments='Rig' }
     @{ Name='Install Pixal3D.lnk'; Arguments='Pixal3D' }
     @{ Name='Install Kimodo motion generation.lnk'; Arguments='Kimodo' }
+    @{ Name='Install UniMate motion generation.lnk'; Arguments='UniMate' }
     @{ Name='Stop TRELLIS Studio.lnk'; Arguments='Stop' }
 )
 if ($guided) { $links+=@(@{ Name='Repair or resume components.lnk'; Arguments='Retry' }) }

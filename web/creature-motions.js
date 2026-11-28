@@ -1,6 +1,20 @@
-export function createCreatureMotions({api, canEdit, apply}) {
+import {createCreaturePresetGallery} from './creature-preset-gallery.js?v=creature-presets';
+
+const quadrupedWalk = 'quadruped_walk';
+const quadrupedTrot = 'quadruped_trot';
+const creatureFamilies = new Map([
+  ['quadruped', {id: 'quadruped', label: 'Quadruped', firstMotion: quadrupedWalk}],
+  ['bird', {id: 'bird', label: 'Bird', firstMotion: 'bird_flight'}],
+]);
+
+export function detectedCreatureFamily(report) {
+  return report?.status === 'detected' ? creatureFamilies.get(report.family) : undefined;
+}
+
+export function createCreatureMotions({api, canEdit, apply, onCapabilitiesChanged}) {
   const $ = id => document.getElementById(id);
   const panel = $('creatureMotionPanel');
+  const settings = $('creatureMotionSettings');
   const form = $('creatureMotionForm');
   const fields = $('creatureMotionFields');
   const status = $('creatureMotionPanelNotice');
@@ -11,10 +25,22 @@ export function createCreatureMotions({api, canEdit, apply}) {
   const swimFields = $('creatureMotionSwimFields');
   const commonFields = ['duration_s', 'amplitude', 'cycles'];
   const swimmingFields = ['phase_lag', 'travel_m'];
-  let target = null, options = null, modelVersion = null, loading = null, submitting = null;
+  const presetFields = [...commonFields, ...swimmingFields];
+  const edited = new Set();
+  let target = null, eligible = false, options = null, modelVersion = null, loading = null, submitting = null, chosenPreset = null;
+  const gallery = createCreaturePresetGallery({api, usePreset, openSettings});
 
   function chosen() {
     return options?.motions.find(motion => motion.id === selector.value);
+  }
+
+  function supportsMotions() {
+    return eligible && options && options.available !== false && options.rig_supported !== false
+      && options.creation_available !== false;
+  }
+
+  function canConfigure() {
+    return supportsMotions() && canEdit(target) && !submitting && !loading && Boolean(options.revision);
   }
 
   function syncControls() {
@@ -28,47 +54,65 @@ export function createCreatureMotions({api, canEdit, apply}) {
     const reason = $('creatureMotionReason');
     reason.hidden = !motion || motion.available;
     reason.textContent = reason.hidden ? '' : motion.reason || 'The selected rig does not support this motion.';
-    const supported = options && options.available !== false && options.rig_supported !== false
-      && options.creation_available !== false;
-    submit.disabled = blocked || !supported || !motion?.available || !options?.revision;
+    $('creatureMotionGroundHint').hidden = !motion?.available || ![quadrupedWalk, quadrupedTrot].includes(motion.id);
+    const ready = canConfigure();
+    submit.disabled = !ready || !motion?.available;
     submit.querySelector('span').textContent = submitting ? 'Adding motion…' : 'Add motion';
+    gallery.updateTarget({motions: supportsMotions() && !loading ? options.motions : [], ready,
+      showSettings: eligible && !form.hidden});
   }
 
-  function configure(next, preserve) {
-    const previous = preserve ? selector.value : '';
-    selector.replaceChildren(...next.motions.map(motion => new Option(
-      motion.name + (motion.available ? '' : ' (unavailable)'), motion.id,
-    )));
-    const preferred = next.motions.find(motion => motion.id === previous)
-      || next.motions.find(motion => motion.id === next.defaults?.motion && motion.available)
-      || next.motions.find(motion => motion.available) || next.motions[0];
-    selector.value = preferred?.id || '';
-    for (const field of [...commonFields, ...swimmingFields]) {
+  function defaultValue(data, motion, field) {
+    return motion?.defaults?.[field] ?? data?.defaults?.[field];
+  }
+
+  function applyPreset(data, motion) {
+    for (const field of presetFields) {
       const input = form.elements.namedItem(field);
-      const [min, max] = next.limits?.[field] || [];
+      const [min, max] = data?.limits?.[field] || [];
       if (Number.isFinite(min) && Number.isFinite(max)) {
         input.min = min;
         input.max = max;
       }
-      const value = next.defaults?.[field];
-      if ((!preserve || !input.validity.valid) && Number.isFinite(value)) input.value = value;
+      const value = defaultValue(data, motion, field);
+      if ((!edited.has(field) || !input.validity.valid) && Number.isFinite(value)) {
+        input.value = value;
+        edited.delete(field);
+      }
     }
+  }
+
+  function configure(next) {
+    const family = detectedCreatureFamily(next.creature_family) ?? detectedCreatureFamily(target?.result?.creature_family);
+    const recommended = family?.firstMotion ?? quadrupedWalk;
+    selector.replaceChildren(...next.motions.map(motion => new Option(
+      motion.name + (motion.available ? '' : ' (unavailable)'), motion.id,
+    )));
+    const preferred = next.motions.find(motion => motion.id === chosenPreset)
+      || next.motions.find(motion => motion.id === recommended && motion.available)
+      || next.motions.find(motion => motion.id === next.defaults?.motion && motion.available)
+      || next.motions.find(motion => motion.available) || next.motions[0];
+    selector.value = preferred?.id || '';
+    applyPreset(next, preferred);
     form.hidden = !next.motions.length;
   }
 
   async function load(version) {
     if (!target) return;
-    const request = {id: target.id};
+    loading?.controller.abort();
+    const request = {id: target.id, controller: new AbortController()};
     loading = request;
     modelVersion = version;
     retry.hidden = true;
     status.textContent = 'Checking the selected rig…';
     syncControls();
     try {
-      const data = await api(`/api/jobs/${encodeURIComponent(request.id)}/creature-motions`, {cache: 'no-store'});
+      const data = await api(`/api/jobs/${encodeURIComponent(request.id)}/creature-motions`, {
+        cache: 'no-store', signal: request.controller.signal,
+      });
       if (loading !== request) return;
       if (!Array.isArray(data.motions)) throw Error('Creature motion options are unavailable.');
-      configure(data, Boolean(options));
+      configure(data);
       options = data;
       if (data.available === false || data.rig_supported === false || !data.motions.some(motion => motion.available)) {
         status.textContent = data.reason || 'This rig has no compatible creature motions.';
@@ -84,11 +128,37 @@ export function createCreatureMotions({api, canEdit, apply}) {
       if (loading === request) {
         loading = null;
         syncControls();
+        onCapabilitiesChanged?.(request.id);
       }
     }
   }
 
-  selector.onchange = syncControls;
+  function selectPreset() {
+    chosenPreset = selector.value;
+    applyPreset(options, chosen());
+    syncControls();
+  }
+
+  function openSettings() {
+    settings.scrollIntoView({block: 'start'});
+    selector.focus({preventScroll: true});
+  }
+
+  function usePreset(id) {
+    if (!canConfigure() || !options.motions.some(motion => motion.id === id && motion.available)) return;
+    selector.value = id;
+    selectPreset();
+    openSettings();
+  }
+
+  selector.onchange = selectPreset;
+  for (const field of presetFields) {
+    const input = form.elements.namedItem(field);
+    input.addEventListener('input', () => {
+      if (input.valueAsNumber === defaultValue(options, chosen(), field)) edited.delete(field);
+      else edited.add(field);
+    });
+  }
   retry.onclick = () => load(modelVersion);
   form.onsubmit = async event => {
     event.preventDefault();
@@ -117,10 +187,22 @@ export function createCreatureMotions({api, canEdit, apply}) {
   };
 
   return {
-    update(job, visible) {
+    inspected(job) {
+      return job?.id === target?.id && modelVersion !== null && !loading;
+    },
+    family(job) {
+      return job?.id === target?.id ? options?.creature_family : null;
+    },
+    update(job, visible, inspect = false, canShowSettings = false) {
       panel.hidden = !visible;
+      eligible = canShowSettings;
+      settings.hidden = !eligible;
+      gallery.setVisible(visible);
       if (target?.id !== job?.id) {
+        loading?.controller.abort();
         form.reset();
+        edited.clear();
+        chosenPreset = null;
         form.hidden = true;
         retry.hidden = true;
         status.textContent = '';
@@ -128,7 +210,10 @@ export function createCreatureMotions({api, canEdit, apply}) {
         options = modelVersion = loading = null;
       }
       target = job;
-      if (!visible) return;
+      if (!job || (!(visible && eligible) && !inspect)) {
+        syncControls();
+        return;
+      }
       const version = JSON.stringify([job.media?.animation_revision, job.result?.revision]);
       if (job.state === 'done' && submitting !== job.id && version !== modelVersion) void load(version);
       syncControls();

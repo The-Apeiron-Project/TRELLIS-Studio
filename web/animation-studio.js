@@ -1,8 +1,9 @@
 import {icon} from './card-menu.js?v=2.6.1';
 import {createMotionPreviews} from './authored-previews.js?v=3.4.0';
-import {createPersonalAnimationLibrary} from './personal-animation-library.js?v=3.4.0-motion2';
-import {createCreatureRigEditor,isCreatureRig,isCreatureRigDraft} from './creature-rig-editor.js?v=rig-upgrades';
-import {createCreatureMotions} from './creature-motions.js?v=creature-motions';
+import {createPersonalAnimationLibrary} from './personal-animation-library.js?v=creature-presets';
+import {createCreatureRigEditor,isCreatureRig,isCreatureRigDraft} from './creature-rig-editor.js?v=animation-tracks';
+import {createCreatureMotions,detectedCreatureFamily} from './creature-motions.js?v=creature-presets';
+import {createRigRefinement} from './rig-refinement.js?v=3';
 
 function creatureSkeletonIcon(){
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -15,10 +16,11 @@ function creatureSkeletonIcon(){
  return svg;
 }
 
-export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,rigSetup,creatureViewer,getClips,playClip}){
+export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,rigSetup,creatureViewer,refinementViewer,getClips,playClip}){
  const $=id=>document.getElementById(id),data=await api('/api/animations');
  let tab='library';const catalog=data.animations,previews=createMotionPreviews();
- let batchAvailable=false,removeAvailable=false,advancedRigAvailable=false,creatureRigAvailable=false,creatureMotionsAvailable=false;
+ let track='humanoid',trackTarget=null,manualTrack=false;
+ let batchAvailable=false,removeAvailable=false,advancedRigAvailable=false,creatureRigAvailable=false,creatureMotionsAvailable=false,refinementAvailable=false;
  let selecting=false,selectionTarget=null,submitting=false;
  let clipNotice=null,removal=null;
  const selectedClips=new Set();
@@ -29,16 +31,36 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
  $('animationDuration').oninput=()=>{$('animationDurationValue').value=Number($('animationDuration').value).toLocaleString('en-US')+' s';};
  const hasRig=job=>Boolean(job?.result?.bones||job?.result?.rigged||job?.media?.bones);
  const canEdit=job=>job?.state==='done'&&!isBusy()&&!submitting;
- const canAdd=job=>canEdit(job)&&hasRig(job)&&!isCreatureRig(job);
+ const familyOf=job=>detectedCreatureFamily(creatureMotions.family(job)??job?.result?.creature_family);
+ const isCreatureTarget=job=>isCreatureRig(job)||Boolean(familyOf(job));
+ const needsFamily=job=>creatureMotionsAvailable&&hasRig(job)&&job?.state==='done'&&job.media?.available!==false
+  && (job.settings?.source_kind==='import'||job.settings?.asset_type==='imported')
+  && !job.result?.humanoid_mapping&&!job.result?.creature_family;
+ const waitForFamily=job=>needsFamily(job)&&!creatureMotions.family(job)&&!creatureMotions.inspected(job);
+ const canAdd=job=>canEdit(job)&&hasRig(job)&&!isCreatureTarget(job)&&!waitForFamily(job);
+ const knownHumanoid=job=>hasRig(job)&&!isCreatureTarget(job)&&(Boolean(job.result?.humanoid_mapping)
+  ||['unirig','rig_refinement'].includes(job.settings?.source_kind));
  const canRemove=job=>canEdit(job)&&removeAvailable;
- const personal=createPersonalAnimationLibrary({api,getJob,canAdd,
+ const personal=createPersonalAnimationLibrary({api,getJob,canAdd:(job,motion)=>{
+  if(motion.source_model_id===job?.id&&motion.source_model_id)return canEdit(job)&&hasRig(job);
+  if(!motion.family||motion.family==='humanoid')return canAdd(job);
+  if(!canEdit(job)||!hasRig(job))return false;
+  return motion.family==='creature'?isCreatureTarget(job):familyOf(job)?.id===motion.family;
+ },
   applyMotion:(job,motion)=>editClips(job,'POST',{animation_id:motion.id,in_place:false},'Animation added.',false,`/api/jobs/${encodeURIComponent(job.id)}/my-animations`),
   onCount:count=>{$('personalAnimationCount').textContent=count;}});
  const creatureEditor=createCreatureRigEditor({api,viewer:creatureViewer,startJob,isBusy,onVisibility(visible){
   document.body.classList.toggle('creature-rig-editing',visible);
   $('animationLibraryControls').hidden=visible||Boolean(rigJobId);
  }});
- const creatureMotions=createCreatureMotions({api,canEdit,async apply(job,recipe){
+ const refinement=createRigRefinement({api,getJob,isBusy,startJob,viewer:refinementViewer,onClose:render,onVisibility(visible){
+  document.body.classList.toggle('rig-refinement-active',visible);
+  $('animationLibraryControls').hidden=visible||Boolean(rigJobId);
+  if(visible){previews.clear();personal.setVisible(false,'');creatureMotions.update(getJob(),false);}
+ }});
+ const creatureMotions=createCreatureMotions({api,canEdit,onCapabilitiesChanged(id){
+  if(getJob()?.id===id&&!$('rigPanel').hidden)render();
+ },async apply(job,recipe){
   const result=await editClips(job,'POST',recipe,'Creature motion added.',false,
    `/api/jobs/${encodeURIComponent(job.id)}/creature-motions`);
   if(result.ok&&getJob()?.id===job.id&&tab==='creature'){
@@ -89,7 +111,7 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
  function updateSelectionControls(job){
   const enabled=canAdd(job),count=selectedClips.size;
   $('createRig').disabled=!canEdit(job)||!rigSetup?.ready;
-  $('animationSelection').hidden=tab!=='library'||isCreatureRig(job)||!batchAvailable||!batchLimit;
+  $('animationSelection').hidden=tab!=='library'||isCreatureTarget(job)||!batchAvailable||!batchLimit;
   $('selectAnimations').disabled=!enabled;
   $('selectAnimations').setAttribute('aria-pressed',String(selecting));
   $('selectAnimations').querySelector('span').textContent=selecting?'Cancel selection':'Select clips';
@@ -186,6 +208,7 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
   $('rigLandmarkStep').hidden=step!==1;
   $('resetRigSetup').hidden=creature;
   $('rigStepLabel').textContent=creature?'Skeleton prediction':step===0?'01 / Size & orientation':'02 / Joint placement';
+  $('rigSetupTitle').textContent=creature?'Prepare creature rig':'Prepare character rig';
   const confirm=$('confirmRigSetup');
   const confirmLabel=creature?'Predict skeleton':step===0?'Next · place joints':'Confirm & create rig';
   confirm.replaceChildren(creature?creatureSkeletonIcon():icon('skeleton'),confirmLabel);
@@ -194,16 +217,19 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
  function closeRig(){
   document.body.classList.remove('rig-preparing');rigSetup?.close();rigJobId=null;savedLandmarks=null;
   $('rigSetup').hidden=true;
+   refinement.close();
   creatureEditor.close();
  }
  $('createRig').onclick=()=>{
   if(!rigSetup?.ready||!canEdit(getJob()))return;
   document.body.classList.add('rig-preparing');rigJobId=getJob()?.id;savedLandmarks=null;
   $('rigSetup').hidden=false;$('animationLibraryControls').hidden=true;
-  $('rigMode').value='humanoid';$('rigProfile').value='default';$('rigArticulatedFingers').checked=true;
+  $('rigMode').value=track==='creature'&&creatureRigAvailable?'creature':'humanoid';
+  $('rigProfile').value='default';$('rigArticulatedFingers').checked=true;
   showRigStep(0);rotation.forEach(s=>s.value=0);
   $('rigHeight').value=Math.min(3,Math.max(.2,getJob()?.result?.height_m||1.7));
-  $('rigOffset').value=0;$('rigSymmetry').checked=true;changeRig();
+  $('rigOffset').value=0;$('rigSymmetry').checked=true;
+  if($('rigMode').value==='creature')rigSetup.close();else changeRig();
  };
  $('rigMode').onchange=()=>{
   showRigStep(0);
@@ -283,8 +309,16 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
  }
 
  function render(){
-  const job=getJob(),rigged=hasRig(job),done=job?.state==='done',creature=isCreatureRig(job);
-  const editing=creatureEditor.sync(job,creatureRigAvailable&&!$('rigPanel').hidden);
+   const job=getJob(),rigged=hasRig(job),done=job?.state==='done',creature=isCreatureTarget(job);
+    const family=familyOf(job),checking=waitForFamily(job),visible=!$('rigPanel').hidden;
+    const id=job?.id??null;
+    if(trackTarget!==id){trackTarget=id;manualTrack=false;}
+    if(!manualTrack&&!checking&&(rigged||!job))setTrack(creature?'creature':'humanoid');
+    const creatureTrack=track==='creature';
+    $('rigPanel').dataset.animationTrack=track;
+    const refinable=!creatureTrack&&refinementAvailable&&rigged&&!creature&&!checking&&!isCreatureRigDraft(job)&&job?.media?.available!==false;
+   if(refinement.sync(job,refinable,canEdit(job)))return;
+   const editing=creatureEditor.sync(job,creatureRigAvailable&&visible);
   if(editing){
    previews.clear();
    personal.setVisible(false,'');
@@ -294,41 +328,53 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
   if(selectionTarget!==job?.id||!batchAvailable)resetSelection();
   selectionTarget=job?.id;
   $('animationModel').textContent=nameOf(job);$('createRig').hidden=rigged||creature;
-  $('animateSourceHint').hidden=!rigged||!(advancedRigAvailable||creatureRigAvailable);
+   $('animateSourceHint').hidden=refinable||!rigged||Boolean(family)||checking||!(advancedRigAvailable||creatureRigAvailable);
   const bones=job?.result?.bones||job?.media?.bones;
+   const rigState=$('animationRigState');
+   rigState.dataset.family=family?.id??'';
+   let stateText;
   if(creature){
    const warning=job?.result?.creature_motion?.warning;
-   const details=['Creature rig',bones?`${bones} bones`:null,warning].filter(Boolean);
-   $('animationRigState').textContent=rigged?details.join(' · '):'Preparing creature rig…';
+    const details=[family?`${family.label} rig detected`:'Creature rig',bones?`${bones} bones`:null,warning].filter(Boolean);
+    stateText=rigged?details.join(' · '):'Preparing creature rig…';
+   }else if(checking){
+    stateText='Checking rig type…';
   }else{
-   $('animationRigState').textContent=rigged?(bones?`${bones} bones · ready to animate`:'Rigged · ready to animate')
+    stateText=rigged?(bones?`${bones} bones · ready to animate`:'Rigged · ready to animate')
     :done?'Add a rig to use the motion library.':'Open a completed model from the collection.';
   }
-  const creatureMotionsEligible=creatureMotionsAvailable&&rigged&&job?.media?.available!==false
+   if(rigState.textContent!==stateText)rigState.textContent=stateText;
+   const creatureMotionsEligible=creatureMotionsAvailable&&rigged&&!knownHumanoid(job)&&job?.media?.available!==false
    && !isCreatureRigDraft(job)&&(done||job?.operation==='animation');
-  $('animationTabCreature').hidden=!creatureMotionsEligible;
-  if(!creatureMotionsEligible&&tab==='creature')setTab('Library');
+   $('animationTabLibrary').hidden=creatureTrack;
+   $('animationTabCreature').hidden=!creatureTrack;
   const q=$('animationSearch').value.toLocaleLowerCase('en'),added=embeddedClips(job);
   const addedTab=tab==='added',personalTab=tab==='personal',creatureTab=tab==='creature';
+   $('creatureRigActionHint').hidden=!family||!creatureMotionsEligible||creatureTrack||addedTab;
   const compatibility=$('animationRigCompatibility');
-  compatibility.hidden=!creature||addedTab||creatureTab;
-  compatibility.textContent=personalTab
-   ? 'Text-to-motion creates humanoid animations. You can save them here and apply them to a humanoid rig.'
-   : 'These motions are for humanoid rigs. Preview them here or select a humanoid to apply them.';
+   compatibility.hidden=creatureTrack||!creature||addedTab;
+   compatibility.textContent='Select a humanoid rig to add motions from this library.';
   $('animationAddedCount').textContent=added.length;
   $('animationDurationControl').hidden=tab!=='library'||creature;
-  $('animationCategory').hidden=tab!=='library';
+   $('animationCategory').parentElement.hidden=tab!=='library';
   $('animationSearch').hidden=creatureTab;
   $('animationSearch').placeholder=addedTab?'Search added clips…':personalTab?'Search my animations…':'Search standard animations…';
-  $('personalAnimationComposer').hidden=!personalTab;
   $('personalAnimationLibraryHeading').hidden=!personalTab;
+   $('personalAnimationLibraryHint').textContent=creatureTrack?'Saved motions for compatible creature rigs.':'Saved in your workspace. Ready to reuse.';
   $('personalAnimationCards').hidden=!personalTab;
   $('personalMotionNotice').hidden=!personalTab;
-  $('personalMotionApplyHint').hidden=!personalTab||creature;
+   const applyHint=$('personalMotionApplyHint');
+   applyHint.hidden=!personalTab||!rigged||creatureTrack!==creature;
+   applyHint.textContent=creatureTrack?'Review the motion on the selected model before exporting.'
+    :'Animations are added to the selected model. Review contacts and deformation on each character.';
   $('animationCards').hidden=personalTab||creatureTab;
   $('rigPanel').classList.toggle('personal-motion-mode',personalTab);
-  personal.setVisible(personalTab,q);
-  creatureMotions.update(job,creatureTab&&!$('rigPanel').hidden);
+   personal.setVisible(personalTab,q,track);
+   const presetNotice=$('creaturePresetNotice');
+   presetNotice.hidden=!creatureTab||creatureMotionsEligible;
+   if(!presetNotice.hidden)presetNotice.textContent=creatureMotionsAvailable
+    ?'Select a rigged creature to use a preset.':'Preset previews are available. Applying them requires creature motion support.';
+   creatureMotions.update(job,creatureTab&&visible,visible&&needsFamily(job),creatureMotionsEligible);
   $('animationCards').classList.toggle('added-motion-list',addedTab);
   showClipNotice(job);
   previews.clear();$('animationCards').replaceChildren();
@@ -367,7 +413,15 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
   if(!list.length){const p=document.createElement('p');p.className='hint';p.textContent='No motions match your search.';$('animationCards').append(p);}
   updateSelectionControls(job);
  }
- const tabs=['Library','Personal','Creature','Added'];
+ const tabs=['Library','Creature','Personal','Added'];
+ const trackButtons={humanoid:$('animationTrackHumanoid'),creature:$('animationTrackCreature')};
+ function setTrack(next){
+  if(track===next)return;
+  track=next;
+  for(const [id,button] of Object.entries(trackButtons))button.setAttribute('aria-pressed',String(id===track));
+  setTab(track==='creature'?'Creature':'Library');
+ }
+ for(const [id,button] of Object.entries(trackButtons))button.onclick=()=>{manualTrack=true;setTrack(id);render();};
  function setTab(name){
   tab=name.toLowerCase();
   for(const t of tabs){const active=t===name;$('animationTab'+t).classList.toggle('active',active);$('animationTab'+t).setAttribute('aria-selected',String(active));$('animationTab'+t).tabIndex=active?0:-1;}
@@ -395,15 +449,16 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
    advancedRigAvailable=status.features?.includes('rig_profiles')===true&&status.rig_profiles?.includes('advanced')===true;
    creatureRigAvailable=status.features?.includes('creature_rig')===true;
    creatureMotionsAvailable=status.features?.includes('creature_motions')===true;
+    refinementAvailable=status.features?.includes('rig_refinement')===true;
   },
   modelLoaded(){
-   if(isCreatureRigDraft(getJob())||tab==='added'||!Array.isArray(getJob()?.media?.animation_items))render();
+    if(refinementAvailable||isCreatureRigDraft(getJob())||tab==='added'||!Array.isArray(getJob()?.media?.animation_items))render();
   },
   update(){
    const job=getJob();
    if(rigJobId&&rigJobId!==job?.id)closeRig();
-   const key=JSON.stringify([job?.id,job?.state,job?.operation,job?.rig_phase,job?.result?.bones,job?.result?.rigged,job?.result?.revision,job?.result?.creature_motion?.warning,
-    job?.media?.available,job?.media?.bones,job?.media?.animation_items,job?.media?.animation_names,job?.media?.animation_revision,isBusy(),rigSetup?.ready,batchAvailable,removeAvailable,advancedRigAvailable,creatureRigAvailable,creatureMotionsAvailable]);
+    const key=JSON.stringify([job?.id,job?.state,job?.operation,job?.rig_phase,job?.result?.bones,job?.result?.rigged,job?.result?.revision,job?.result?.creature_motion?.warning,job?.result?.creature_family?.family,job?.result?.creature_family?.status,
+     job?.media?.available,job?.media?.bones,job?.media?.animation_items,job?.media?.animation_names,job?.media?.animation_revision,isBusy(),rigSetup?.ready,batchAvailable,removeAvailable,advancedRigAvailable,creatureRigAvailable,creatureMotionsAvailable,refinementAvailable]);
    if(signature!==key){signature=key;render();}
   },
   render,

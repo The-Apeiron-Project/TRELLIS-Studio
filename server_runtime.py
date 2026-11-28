@@ -20,6 +20,7 @@ from collection_preview import CollectionPreviews, save_preview
 from generation_options import GENERATION_PRESETS
 from generation_profiles import COMFY_INPUT_FILES, STANDALONE_PROFILES
 from generation_timings import stopped_generation
+from rig_refinement_api import KIND as RIG_REFINEMENT, RECIPE as RIG_REFINEMENT_RECIPE, SCRIPT as RIG_REFINEMENT_WORKER
 from server_store import StoreError
 from studio_workspace import ID, finishing_source, read, write
 
@@ -27,7 +28,8 @@ from studio_workspace import ID, finishing_source, read, write
 ROOT = Path(__file__).resolve().parent
 MIB = 1024**2
 LOG = logging.getLogger('trellis.server')
-SAFE_SCRIPTS = {'worker.py', 'pixal3d_worker.py', 'import_worker.py', 'rig_worker.py', 'print_worker.py', 'asset_work.py', 'animation_worker.py', 'generated_animation_worker.py', 'model_finishing_worker.py', 'face_refine_worker.py'}
+
+SAFE_SCRIPTS = {'worker.py', 'pixal3d_worker.py', 'import_worker.py', 'rig_worker.py', 'print_worker.py', 'asset_work.py', 'animation_worker.py', 'generated_animation_worker.py', 'model_finishing_worker.py', 'face_refine_worker.py', RIG_REFINEMENT_WORKER}
 REFERENCE_FILES = {'settings.json', 'metadata.json', 'status.json', 'generation.log', 'server-work.json',
                    *COMFY_INPUT_FILES,
                    'input.png', 'left.png', 'right.png', 'back.png', 'conditioning.png', 'prepared.png',
@@ -73,6 +75,11 @@ def children(folder):
 
 
 def reserve_bytes(settings, script, folder):
+    if script == RIG_REFINEMENT_WORKER:
+        inventory = read(folder / RIG_REFINEMENT_RECIPE)['inventory']
+        files = inventory['files']
+        return (32 * MIB + 2 * inventory['model_bytes'] + sum(info['bytes'] for info in files.values())
+                + sum(files[name]['bytes'] for name in inventory['lods']))
     if script == 'face_refine_worker.py':
         if settings.get('source_kind') == 'face_refinement':
             return 16 * MIB + read(folder/'face-request.json')['source_bytes']
@@ -89,6 +96,8 @@ def reserve_bytes(settings, script, folder):
         return 128 * MIB + copies * source_bytes
     if script=='generated_animation_worker.py' and settings.get('generated_animation_action')=='apply':
         return 32*MIB+3*(folder/'source.glb').stat().st_size+tree_bytes(folder/'LODs')
+    if script=='generated_animation_worker.py' and settings.get('generated_animation_engine')=='unimate':
+        return 64*MIB+3*(folder/'source.glb').stat().st_size
     if script == 'worker.py' and settings.get('source_kind') == 'refinish':
         if settings.get('wtivo_reconstruction'):
             # External reconstruction stages a geometry-only NPY input and output.
@@ -518,7 +527,7 @@ class ServerRuntime:
             trim = False
             if not export and folder.is_dir():
                 script, _, settings = workspace.job_spec(folder)
-                trim = script in ('worker.py', 'pixal3d_worker.py', 'generated_animation_worker.py', 'model_finishing_worker.py', 'face_refine_worker.py') or settings.get('source_kind') == 'animation_copy'
+                trim = script in ('worker.py', 'pixal3d_worker.py', 'generated_animation_worker.py', 'model_finishing_worker.py', 'face_refine_worker.py', RIG_REFINEMENT_WORKER) or settings.get('source_kind') == 'animation_copy'
             if over or terminal not in TERMINAL:
                 if folder.is_dir():
                     error = 'Disk quota reached. Free space before retrying.' if over else 'Server stopped during the operation.'
@@ -581,7 +590,7 @@ class ServerRuntime:
                     if folder.parent == workspace.animation_operations:
                         await self.trim_animation_operation(workspace, folder)
                         await self.usage(identifier)
-                    elif settings.get('source_kind') == 'animation_copy':
+                    elif settings.get('source_kind') in ('animation_copy', RIG_REFINEMENT):
                         await self.trim_failed(workspace, folder)
                         await self.usage(identifier)
                     self.store.finish_job(identifier, entry['id'], 'error')

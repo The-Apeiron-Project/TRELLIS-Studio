@@ -20,6 +20,7 @@ from generation_profiles import STANDALONE_PROFILES, COMFY_INPUT_FILES
 from native_workflow_options import settings as workflow_settings, summary as workflow_summary
 from pixal3d_runtime import validate_views
 from reference_preparation import PREPARED_VIEWS
+from rig_refinement_api import KIND as RIG_REFINEMENT, SCRIPT as RIG_REFINEMENT_WORKER
 from wtivo_runtime import validate_wtivo_recipe, wtivo_capability
 from hi3d_runtime import HI3D_TRIANGLE_CAP, hi3d_source_status, hi3d_status
 
@@ -183,6 +184,14 @@ class StudioServices:
         interrupted=False
         for entry in self.workspace.queue['items']:
             folder=self.job_folder(entry['id']);state=read(folder/'status.json',{})
+            if state.get('state') in ('running', 'error', 'cancelled') and read(folder/'settings.json', {}).get('source_kind') == RIG_REFINEMENT:
+                from rig_refinement_worker import discard_outputs
+                discard_outputs(folder)
+                if state.get('state') == 'running':
+                    write(folder/'status.json', dict(state='error', stage='Rig copy interrupted', progress=0,
+                          error='Open Edit rig on the original model to start again.'))
+                    interrupted = True
+                continue
             if state.get('state') in ('running','error','cancelled') and (folder/'face-request.json').is_file():
                 if read(folder/'settings.json', {}).get('source_kind') == 'face_refinement':
                     from face_refine_api import clear_copy_inputs
@@ -237,6 +246,8 @@ class StudioServices:
                             self.g['launch_worker'](folder,'generated_animation_worker.py')
                         elif settings.get('source_kind') in ('face_refine_preview', 'face_refinement'):
                             self.g['launch_worker'](folder, 'face_refine_worker.py', source_id=settings.get('parent_id'))
+                        elif settings.get('source_kind') == RIG_REFINEMENT:
+                            self.g['launch_worker'](folder, RIG_REFINEMENT_WORKER, source_id=settings.get('parent_id'))
                         elif settings.get('source_kind') == 'multiview_texture_refinement':
                             self.g['launch_worker'](folder, 'model_finishing_worker.py', source_id=settings.get('parent_id'))
                         elif settings.get('source_kind') == 'refinish':
@@ -516,6 +527,8 @@ class StudioServices:
     def retry_recipe(self, folder, saved, priority, changes):
         if saved.get('source_kind') == 'face_refinement':
             raise ValueError('Open Refine face on the original model to make a new preview.')
+        if saved.get('source_kind') == RIG_REFINEMENT:
+            raise ValueError('Open Edit rig on the original model to start again.')
         if saved.get('source_kind') == 'multiview_texture_refinement':
             raise ValueError('Open the original model in Finishing board to queue a new multiview texture copy.')
         if not isinstance(changes, dict) or set(changes) - RETRY_FIELDS:
@@ -847,6 +860,8 @@ class StudioServices:
                     folder=self.g['job_path'](identifier);state=read(folder/'status.json',{})
                     if read(folder/'settings.json', {}).get('source_kind') == 'face_refinement':
                         raise HTTPException(409, 'Open Refine face on the original model to start again.')
+                    if read(folder/'settings.json', {}).get('source_kind') == RIG_REFINEMENT:
+                        raise HTTPException(409, 'Open Edit rig on the original model to start again.')
                     if state.get('state') not in ('error','cancelled'):raise HTTPException(409,'Only interrupted, failed or cancelled jobs can be retried.')
                     entry['cancelled']=False;entry['held']=False;write(folder/'status.json',dict(state='queued',stage='Waiting in queue',progress=0))
                 self.workspace.save_queue();return queue()

@@ -27,7 +27,7 @@ const checkbox = checked => {
   return control;
 };
 
-export function createQueueStudio({api, refresh, canViewGraph, viewJobGraph, getRecords, refineFace}) {
+export function createQueueStudio({api, refresh, canViewGraph, viewJobGraph, getRecords, refineFace, openRigSource}) {
   const ui = dialog('queueDialog', 'Generation queue', 'LOCAL COMPUTE',
     'Prepare a batch, then let the studio process one calculation at a time.', 'queue-dialog');
   const tabs = el('div', 'wb-tabs');
@@ -496,24 +496,25 @@ export function createQueueStudio({api, refresh, canViewGraph, viewJobGraph, get
 
   function jobRow(item) {
     const generatedMotion = item.settings.source_kind === 'generated_animation';
+    const rigCopy = item.settings.source_kind === 'rig_refinement';
     const motionTransfer = item.settings.generated_animation_action === 'apply';
     const animation = generatedMotion || motionTransfer || item.settings.source_kind === 'animation_update';
     const row = el('article', 'queue-job');
     const img = el('img');
-    img.src = animation ? '/web/asset-placeholder.svg' : '/api/jobs/' + item.id + '/files/input.png';
+    img.src = animation || rigCopy ? '/web/asset-placeholder.svg' : '/api/jobs/' + item.id + '/files/input.png';
     img.alt = item.name;
     const copy = el('div', 'queue-job-copy');
     const progress = item.progress || 0;
     const face = refinedFaceLabel(item.settings);
     const recipeSummary = face ? face + ' · ' + progress + '%' : [
-      generatedMotion ? 'Motion generation' : motionTransfer ? 'Saved motion transfer' : animation ? 'Animation update' : null,
+      rigCopy ? 'Rig copy' : generatedMotion ? 'Motion generation' : motionTransfer ? 'Saved motion transfer' : animation ? 'Animation update' : null,
       item.settings.workflow_id ? item.settings.profile?.name || 'ComfyUI' : null,
       generatedMotion && Number.isFinite(item.duration) ? item.duration + ' s' : null,
       generatedMotion && Number.isFinite(item.fps) ? item.fps + ' fps' : null,
-      !animation && item.settings.resolution ? item.settings.resolution + '³' : null,
-      !animation && (item.settings.master_finishing === 'none' ? 'Full mesh'
+      !animation && !rigCopy && item.settings.resolution ? item.settings.resolution + '³' : null,
+      !animation && !rigCopy && (item.settings.master_finishing === 'none' ? 'Full mesh'
         : item.settings.triangles ? Number(item.settings.triangles).toLocaleString('en-US') + ' triangles' : null),
-      !animation && item.settings.texture_size ? item.settings.texture_size / 1024 + 'K' : null,
+      !animation && !rigCopy && item.settings.texture_size ? item.settings.texture_size / 1024 + 'K' : null,
       progress + '%',
     ].filter(Boolean).join(' · ');
     copy.append(el('strong', '', item.name), el('small', '', item.stage), el('span', '', recipeSummary));
@@ -567,6 +568,14 @@ export function createQueueStudio({api, refresh, canViewGraph, viewJobGraph, get
           refineFace(source);
         }));
       } else copy.append(el('small', '', 'Source model unavailable in this collection.'));
+    } else if (rigCopy && ['error', 'cancelled'].includes(item.state)) {
+      const source = getRecords().find(job => job.id === item.settings.parent_id && job.state === 'done');
+      if (source && openRigSource) {
+        controls.append(button('Open source rig', 'skeleton', 'secondary', () => {
+          ui.close();
+          openRigSource(source);
+        }));
+      } else copy.append(el('small', '', 'Source rig unavailable in this collection.'));
     } else if (!animation && ['error', 'cancelled'].includes(item.state)) {
       const edit = button('Edit and retry', 'rotate', 'secondary');
       edit.onclick = () => action(ui, edit, () => editRetry(item));

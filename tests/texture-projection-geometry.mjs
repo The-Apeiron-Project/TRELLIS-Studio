@@ -1,10 +1,48 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {fitLinkedAffine, fitOverlayRect, mapPoint, polygonBounds, scaleOverlay, simplifyLasso, validatePolygon}
+import {fitLinkedAffine, fitOverlayRect, fitOverlayToSilhouette, mapPoint, polygonBounds, projectionImageContent, scaleOverlay, simplifyLasso, validatePolygon}
     from '../web/texture-projection-geometry.js';
 
 const face = [[.483, .067], [.519, .066], [.501, .088], [.502, .102]];
 const transform = [1.15, -.09, -.060, .12, .82, .030];
+
+test('a front reference keeps the full character height when the model turns sideways', () => {
+    const source = [.04, .03, .96, .97];
+    for (const target of [[.39, .08, .61, .92], [.11, .08, .89, .92]]) {
+        const fit = fitOverlayToSilhouette(source, target, 1);
+        const [left, top] = mapPoint(fit, source.slice(0, 2));
+        const [right, bottom] = mapPoint(fit, source.slice(2));
+        assert.ok(Math.abs(top - target[1]) < 1e-10 && Math.abs(bottom - target[3]) < 1e-10);
+        assert.ok(right - left > .8);
+        assert.ok(Math.abs((right - left) / (bottom - top) - .92 / .94) < 1e-10);
+        // Selecting a facial detail uses the character's placement, at the same scale.
+        const [, eyeY] = mapPoint(fit, [.5, .12]);
+        assert.ok(eyeY < .18);
+    }
+});
+
+test('fitting an off-center silhouette preserves source pixel proportions and keeps visible bounds inside the frame', () => {
+    const source = [.2, .05, .75, .45], sourceAspect = 1.5;
+    const target = [.05, .01, .11, .91];
+    const fit = fitOverlayToSilhouette(source, target, sourceAspect);
+    const [left, top] = mapPoint(fit, source.slice(0, 2));
+    const [right, bottom] = mapPoint(fit, source.slice(2));
+    assert.ok(left >= -1e-10 && top >= -1e-10 && right <= 1 && bottom <= 1);
+    assert.ok(Math.abs((right - left) / (bottom - top) - .55 * sourceAspect / .4) < 1e-10);
+});
+
+test('only a real cutout enables whole-silhouette selection, including extremities', () => {
+    const width = 20, height = 24, data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 1; y < 22; y++) {
+        for (let x = 1; x < 19; x++) {
+            if (y === 5 || (x >= 8 && x <= 11)) data[4 * (y * width + x) + 3] = 255;
+        }
+    }
+    assert.deepEqual(projectionImageContent({data, width, height}),
+        {cutout: true, bounds: [1 / width, 1 / height, 19 / width, 22 / height]});
+    data.fill(255);
+    assert.deepEqual(projectionImageContent({data, width, height}), {cutout: false, bounds: [0, 0, 1, 1]});
+});
 
 test('independent overlay resizing keeps the opposite edge and matches rectangular baking', () => {
     const source = [.2, .1, .8, .7];

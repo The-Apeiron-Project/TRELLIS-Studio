@@ -16,13 +16,13 @@
 .personal-motion-heading{display:flex;flex-direction:column;gap:6px;min-width:0}
 .personal-motion-symbol{display:grid;place-items:center;flex:none;width:36px;height:40px;border-radius:10px;background:#c4f58a12;color:var(--accent);border:1px solid #bce98925}
 .personal-motion-symbol .ui-icon{width:24px;height:24px}
-.personal-motion-heading .eyebrow{font-size:8px;letter-spacing:1.5px;color:#a2b78d}
 #personalMotionHeading{font-size:18px;letter-spacing:-.45px;font-weight:550;color:#e9f3df}
-.personal-motion-beta{display:inline-block;margin-left:6px;font:6px Consolas,monospace;letter-spacing:.4px;color:#b1c69b;border:1px solid #748a534d;border-radius:4px;padding:3px 4px;vertical-align:middle}
+.personal-motion-beta{align-self:flex-start;font:8px Consolas,monospace;letter-spacing:.4px;color:#b1c69b;border:1px solid #748a534d;border-radius:4px;padding:2px 4px}
 .personal-composer-expand{font-size:23px;font-weight:300;line-height:1;color:#c1e69d;margin-left:auto;transition:transform .15s}
 .personal-motion-composer[open] .personal-composer-expand{transform:rotate(45deg)}
-.personal-motion-intro{color:#b0c2a1;font-size:11px;line-height:1.75;margin:15px 0}
-.personal-motion-engine{display:flex;align-items:center;gap:7px;color:#9daf8e;font-size:10px;line-height:1.55;min-height:24px}
+.personal-motion-engine-choice.field{display:grid;grid-template-columns:minmax(75px,1fr) minmax(0,210px);align-items:center;gap:12px;margin:17px 0 8px;font-size:11px;color:#d4e3c6}
+.personal-motion-engine-choice select{min-width:0;width:100%;min-height:36px;font-size:12px}
+.personal-motion-engine{display:flex;align-items:center;gap:7px;margin-top:12px;color:#9daf8e;font-size:11px;line-height:1.55;min-height:24px}
 .personal-engine-dot{width:6px;height:6px;flex:none;border-radius:50%;background:#829277}
 .personal-motion-engine.ready .personal-engine-dot{background:#b9e98b;box-shadow:0 0 9px #b9e98b36}
 .personal-motion-engine.unavailable{color:#d2b88c}
@@ -32,7 +32,7 @@
 .personal-prompt-field{display:block;margin:17px 0 0;font-size:11px;color:#d4e3c6}
 .personal-prompt-field>span{display:flex;justify-content:space-between;gap:8px;margin-bottom:9px}
 .personal-prompt-field small{font:9px Consolas,monospace;color:#8da47b}
-.personal-prompt-field textarea{display:block;width:100%;min-height:112px;resize:vertical;padding:12px;font-size:12px;line-height:1.7;background:#151d16;border:1px solid #506641;border-radius:9px;color:#e4efda}
+.personal-prompt-field textarea{display:block;width:100%;min-height:92px;resize:vertical;padding:12px;font-size:12px;line-height:1.7;background:#151d16;border:1px solid #506641;border-radius:9px;color:#e4efda}
 .personal-prompt-field textarea::placeholder{color:#7c9270;opacity:1}
 .personal-prompt-field textarea:focus{border-color:#b7e389;outline:2px solid #b7e38922;outline-offset:2px}
 .personal-prompt-help{font-size:10px;line-height:1.6;color:#96ab87;margin:9px 0}
@@ -43,6 +43,8 @@
 .personal-motion-examples button .ui-icon{width:12px;height:12px}
 .personal-motion-duration{margin:20px 0 19px}
 .personal-motion-duration>span{margin-bottom:15px}
+.personal-motion-fixed-duration{display:flex;justify-content:space-between;gap:8px;margin:16px 0;font-size:11px;color:#c6dab3}
+.personal-motion-fixed-duration strong{font-weight:550;color:#dff0cd}
 #personalMotionDuration{appearance:none;-webkit-appearance:none;height:4px;min-height:4px;border:0;background:#506344;border-radius:8px;cursor:pointer}
 #personalMotionDuration::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#c4f58a;border:3px solid #2a3821;box-shadow:0 0 0 1px #a4cc79}
 .personal-motion-advanced{margin:0 0 18px;border-top:1px solid #52604460;padding-top:13px}
@@ -67,6 +69,9 @@
 .personal-motion-card{display:flex;flex-direction:column;min-width:0;align-self:stretch}
 .personal-motion-card-body{display:flex;flex-direction:column;flex:1;min-width:0}
 .personal-motion-card h3{font-size:12px;margin:13px 12px 6px;line-height:1.5;overflow-wrap:anywhere}
+#personalMotionDeleteName{overflow-wrap:anywhere}
+#personalMotionDeleteError{color:#efbba4;overflow-wrap:anywhere}
+#personalMotionDeleteError:empty{display:none}
 .personal-motion-card .personal-motion-prompt{font-size:10px;line-height:1.6;margin:0 12px 10px;min-height:32px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .personal-motion-meta{font:10px Consolas,monospace;color:#c0d4a7;margin:0 12px 12px}
 .personal-motion-card .personal-motion-stage{font-size:10px;line-height:1.65;min-height:0;margin:0 12px 12px;color:#c6d6b6;overflow-wrap:anywhere}
@@ -81,6 +86,10 @@
 .personal-motion-preview{height:190px;flex:none}
 .personal-motion-preview .motion-chip{font-size:7px;letter-spacing:.5px;bottom:auto;top:10px;right:9px;background:#15201388}
 .personal-motion-preview>.ui-icon{top:12px;left:12px;width:14px;height:14px}
+.personal-motion-card .personal-motion-delete{position:absolute;top:4px;left:4px;z-index:2;width:32px;height:32px;margin:0;padding:0;background:#152013bb;color:#bdc8b2}
+.personal-motion-card .personal-motion-delete .ui-icon{width:15px;height:15px}
+.personal-motion-card .personal-motion-delete:enabled:hover,.personal-motion-card .personal-motion-delete:focus-visible{color:#efbba4;background:#362b25}
+.personal-motion-delete:not([hidden])~.ui-icon{display:none}
 .personal-motion-preview .personal-preview-toggle{position:absolute;bottom:9px;left:50%;transform:translateX(-50%);width:auto;min-width:91px;min-height:27px;margin:0;padding:5px 9px;font-size:9px;font-weight:450;background:#16200ecc;border:1px solid #9abc6e44;border-radius:6px;color:#d2e9bc;opacity:0;transition:opacity .15s}
 .personal-motion-preview:hover .personal-preview-toggle,.personal-motion-preview:focus-within .personal-preview-toggle,.personal-preview-toggle[aria-pressed=true]{opacity:1}
 .personal-motion-preview[data-loading]:after,.personal-motion-preview[data-error]:after,.personal-preview-pending:after{content:'Preparing preview…';position:absolute;left:14px;right:14px;top:50%;transform:translateY(-50%);text-align:center;color:#a8bf94;font-size:10px;line-height:1.7}
@@ -93,7 +102,7 @@
 .personal-motion-empty h3{font-size:14px;font-weight:500;color:#d6e5c8;margin:0 0 9px}
 .personal-motion-empty p{font-size:11px;line-height:1.8;color:#98af86;margin:0}
 .personal-motion-apply-hint{color:#8da37b;font-size:10px;line-height:1.8;margin:17px 2px 5px}
-#personalAnimationComposer[hidden],#personalAnimationLibraryHeading[hidden],#personalAnimationCards[hidden],#animationCards[hidden],#personalMotionApplyHint[hidden],.personal-motion-card [hidden],.personal-motion-engine-detail[hidden],#personalMotionRetry[hidden]{display:none!important}
+#personalAnimationComposer[hidden],#personalAnimationComposer [hidden],#personalAnimationLibraryHeading[hidden],#personalAnimationCards[hidden],#animationCards[hidden],#personalMotionApplyHint[hidden],.personal-motion-card [hidden]{display:none!important}
 @media(min-width:1151px){
  .animation-mode:not(.library-mode) .app-shell{grid-template-columns:76px 392px minmax(300px,1fr) 310px}
  .animation-mode.collection-collapsed:not(.library-mode) .app-shell{grid-template-columns:76px 392px minmax(300px,1fr)}
@@ -118,7 +127,7 @@
  .animation-mode:not(.library-mode) .app-shell{grid-template-columns:62px 320px minmax(260px,1fr) 240px}
  .animation-mode.collection-collapsed:not(.library-mode) .app-shell{grid-template-columns:62px 320px minmax(260px,1fr)}
  .animation-tabs button{font-size:9px;gap:3px;padding:9px 3px}.animation-tabs button>.ui-icon{display:none}
- .personal-motion-composer{padding:14px}.personal-motion-beta{font-size:6px;letter-spacing:0;padding:4px}
+ .personal-motion-composer{padding:14px}
  #personalMotionHeading{font-size:17px}.personal-motion-symbol{display:none}
  .personal-motion-preview{height:168px}
 }
@@ -137,7 +146,8 @@
  .animation-mode .creation,.animation-mode .workspace{min-width:0}
  .animation-mode #viewerTools:has(#toolbarRefinishControl){flex-wrap:nowrap;max-width:100%;justify-content:flex-start;overflow-x:auto}
  .animation-tabs button{font-size:10px;padding:9px 4px}.animation-tabs button>.ui-icon{display:none}
- .personal-motion-composer{padding:15px}.personal-motion-preview{height:175px}.personal-motion-beta{font-size:6px;padding:4px}
+ .personal-motion-composer{padding:15px}.personal-motion-preview{height:175px}
  #personalMotionHeading{font-size:17px}.personal-motion-symbol{width:30px;height:34px}
 }
 @media(prefers-reduced-motion:reduce){.personal-motion-preview .personal-preview-toggle{opacity:1}}
+@media(pointer:coarse){.personal-motion-card .personal-motion-delete{width:44px;height:44px}}

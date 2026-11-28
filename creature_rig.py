@@ -7,7 +7,9 @@ from unicodedata import category
 
 MAX_CREATURE_BONES = 512
 MAX_CREATURE_EDIT_BYTES = 1024 * 1024
-CREATURE_MOTIONS = ('none', 'test', 'quadruped', 'serpentine', 'winged')
+PLANTED_QUADRUPED_MOTIONS = ('quadruped_walk', 'quadruped_trot')
+GLB_CREATURE_MOTIONS = (*PLANTED_QUADRUPED_MOTIONS, 'bird_flight')
+CREATURE_MOTIONS = ('none', 'test', 'quadruped', *GLB_CREATURE_MOTIONS, 'serpentine', 'winged')
 REVISION = re.compile(r'[a-f0-9]{64}')
 
 
@@ -80,6 +82,6 @@ def validate_creature_edit(value):
         raise ValueError('A creature draft preview revision is required.')
     motion = value.get('motion', 'test')
     if motion not in CREATURE_MOTIONS:
-        raise ValueError('Choose none, test, quadruped, serpentine, or winged motion.')
+        raise ValueError('Choose a supported creature motion or finish the rig without a clip.')
     bones = validate_creature_bones(value.get('bones'))
     return dict(revision=revision, bones=bones, motion=motion)

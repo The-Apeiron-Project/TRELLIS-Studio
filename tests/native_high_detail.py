@@ -1,6 +1,7 @@
 """Exercise optional High Detail adapters without loading models or using CUDA."""
 
 from importlib.util import find_spec
+from contextlib import nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -19,6 +20,57 @@ from installer import install_native_high_detail as provision
 
 
 class HighDetailSettingsTests(unittest.TestCase):
+    def test_ultratex_starts_mask_before_geometry_and_bakes_opaque_uv_donor_at_4k(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference, output = root / 'reference.png', root / 'output.glb'
+            reference.write_bytes(b'reference')
+            events = Mock()
+            events.export.side_effect = lambda path, **kwargs: path.write_bytes(b'donor')
+            events.uv_donor.return_value = SimpleNamespace(faces=[0], vertices=[0, 1, 2], export=events.export)
+            surface = SimpleNamespace(visual=SimpleNamespace(uv=None))
+
+            def parallel_mask(source, mask):
+                self.assertEqual(source, reference)
+                mask.write_bytes(b'foreground')
+                return nullcontext(Mock(done=lambda: True, result=lambda: (1., 6.)))
+
+            def apply_ultratex(donor, source, mask, candidate, work, progress, *, options):
+                self.assertEqual(donor.read_bytes(), b'donor')
+                self.assertEqual(source, reference)
+                self.assertEqual(mask.read_bytes(), b'foreground')
+                self.assertEqual(options['377']['texture_size'], 4096)
+                candidate.write_bytes(b'ultratex')
+                return {'engine': 'test UltraTex'}
+
+            events.parallel_mask.side_effect = parallel_mask
+            events.ultratex.side_effect = apply_ultratex
+            torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True), inference_mode=nullcontext)
+            options = {'25': {'texture_method': 'ultratex', 'ultratex_size': 4096, 'use_custom_normals': True}}
+            with (patch.dict(sys.modules, {'torch': torch, 'trimesh': SimpleNamespace()}),
+                  patch.object(native, 'perf_counter', side_effect=[0., 12., 30.]),
+                  patch.object(native, 'ultratex_status', return_value={'available': True}),
+                  patch.object(native, '_runtime', return_value={}), patch.object(native, '_configure'),
+                  patch.object(native, '_prepare_image'), patch.object(native, '_load_model'),
+                  patch.object(native, '_generate', events.geometry), patch.object(native, '_refine'),
+                  patch.object(native, '_repair', return_value=surface), patch.object(native, '_reset_cuda'),
+                  patch.object(native, '_texture', side_effect=AssertionError('Unexpected TRELLIS material pass')),
+                  patch.object(native, '_unwrap_for_ultratex', events.uv_donor),
+                  patch('native_pixal3d.pending_texture_mask', events.parallel_mask),
+                  patch('native_pixal3d.prepare_texture_mask', side_effect=AssertionError('Unexpected serial mask')),
+                  patch('native_game_profile.texture_mesh', events.ultratex)):
+                receipt = native.run_profile(reference, output, root, options)
+
+            self.assertEqual([name for name, _, _ in events.method_calls],
+                             ['parallel_mask', 'geometry', 'uv_donor', 'export', 'ultratex'])
+            self.assertIs(events.uv_donor.call_args.args[1], surface)
+            self.assertEqual(events.uv_donor.call_args.args[2]['texture_alpha_mode'], 'OPAQUE')
+            mask_time = dict(elapsed_seconds=5., wait_seconds=0., overlap_seconds=5.)
+            self.assertEqual(receipt['texture'], {'engine': 'test UltraTex', 'reference_mask': mask_time})
+            self.assertEqual((receipt['texture_method'], receipt['texture_size']), ('ultratex', 4096))
+            self.assertEqual(output.read_bytes(), b'ultratex')
+            self.assertCountEqual(root.iterdir(), [reference, output])
+
     def test_cpu_mask_reports_elapsed_and_critical_time_separately(self):
         for ready, finished, wait, overlap in [(True, 7., 0., 5.), (False, 14., 4., 8.)]:
             with self.subTest(ready=ready), TemporaryDirectory() as directory:

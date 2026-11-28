@@ -32,7 +32,7 @@ function Invoke-GuidedSetupCommand([string]$Executable,[string[]]$Arguments) {
             if ($_ -is [Management.Automation.ErrorRecord] -and $_.FullyQualifiedErrorId -notmatch '^NativeCommandErrorMessage') {
                 $lastError=$line
             }
-            if ($line -match '^(INSTALLATION STOPPED|PIXAL3D SETUP STOPPED|TOPOS SETUP STOPPED|HI3D SETUP STOPPED|MULTIVIEW TEXTURE SETUP STOPPED|ULTRATEX SETUP STOPPED|NATIVE WORKFLOWS SETUP STOPPED|Kimodo installation failed)\s*:') {
+            if ($line -match '^(INSTALLATION STOPPED|PIXAL3D SETUP STOPPED|TOPOS SETUP STOPPED|HI3D SETUP STOPPED|MULTIVIEW TEXTURE SETUP STOPPED|ULTRATEX SETUP STOPPED|NATIVE WORKFLOWS SETUP STOPPED|Kimodo installation failed|UniMate installation failed|UniMate setup)\s*:') {
                 $lastError=$line
             }
             Write-Host $line
@@ -82,6 +82,9 @@ function Invoke-GuidedSetup {
         [switch]$NeedsWorkshop,
         [switch]$WithKimodo,
         [switch]$AcceptKimodoModelLicenses,
+        [switch]$WithUniMate,
+        [switch]$AcceptUniMateModelLicenses,
+        [switch]$SkipUniMate,
         [switch]$AcceptHi3dModelLicenses,
         [switch]$SkipHi3d,
         [switch]$AcceptMultiviewTextureModelLicenses,
@@ -95,7 +98,7 @@ function Invoke-GuidedSetup {
     $env:UV_LINK_MODE='copy'
     $env:UV_NO_CACHE='1'
     . (Join-Path $PSScriptRoot 'Setup-Preflight.ps1')
-    $setupOrder=@('trellis','topos','native-workflows','pixal3d','hi3d','multiview-texture','ultratex','unirig','kimodo')
+    $setupOrder=@('trellis','topos','native-workflows','pixal3d','hi3d','multiview-texture','ultratex','unirig','kimodo','unimate')
     $setupStatePath=Join-Path $InstallRoot 'config\component-install.json'
     $setupState=Read-GuidedSetupJson $setupStatePath
     if ($setupState.Count -and $setupState.schema -ne 1) { throw 'Unsupported component setup receipt. Existing settings were preserved.' }
@@ -110,6 +113,11 @@ function Invoke-GuidedSetup {
     $requested=@($RequestedComponents -split ',' | ForEach-Object {$_.Trim().ToLowerInvariant()} | Where-Object {$_})
     if ($Retry -and -not $requested.Count) { $requested=@($setupState.requested | Where-Object {$_}) }
     if ($WithKimodo) { $requested+=@('kimodo') }
+    if ($WithUniMate) { $requested+=@('unimate') }
+    if ($SkipUniMate) {
+        $requested=@($requested | Where-Object { $_ -ne 'unimate' })
+        $setupState.requested=@($setupState.requested | Where-Object { $_ -ne 'unimate' })
+    }
     if ($SkipTopos) {
         $requested=@($requested | Where-Object { $_ -ne 'topos' })
         $setupState.requested=@($setupState.requested | Where-Object { $_ -ne 'topos' })
@@ -175,7 +183,7 @@ function Invoke-GuidedSetup {
     if ($BlenderPath -and -not $probe.Blender.Ready) { throw $probe.Blender.Status }
     if ($probe.Blender.Ready) { $config.blender_path=$probe.Blender.Path }
     if ($probe.WSL.Ready) { $config.wsl_distribution=$probe.WSL.Distribution }
-    if ($probe.Gpu.Supported -and @($selected | Where-Object {$_ -ne 'kimodo'}).Count) {
+    if ($probe.Gpu.Supported -and @($selected | Where-Object {$_ -notin @('kimodo','unimate')}).Count) {
         if ($config.gpu_uuid -and $config.gpu_uuid -cne $probe.Gpu.Uuid) {
             foreach ($name in ($setupOrder | Where-Object {$_ -ne 'kimodo'})) {
                 if ($setupState.components.ContainsKey($name)) {
@@ -363,6 +371,35 @@ function Invoke-GuidedSetup {
             if (-not $kimodo.enabled) { throw 'Kimodo is not enabled in the existing runtime settings.' }
             $setupState.licenses.kimodo=$kimodoHash
         }
+    }
+    if ('unimate' -in $selected) {
+        $uniMateReason=''
+        try {
+            $uniMateHash=Get-SetupUniMateManifestHash
+            if ($AcceptUniMateModelLicenses) {
+                $setupState.licenses.unimate=$uniMateHash
+                Save-GuidedSetupJson $setupStatePath $setupState
+            }
+            if (-not $probe.UniMate.Supported) { $uniMateReason=$probe.UniMate.Status }
+        } catch { $uniMateReason=$_.Exception.Message }
+        Invoke-GuidedComponent 'unimate' {
+            if ($setupState.licenses.unimate -cne $uniMateHash) {
+                Write-Host 'UniMate v3 motion model (non-commercial CC BY-NC 4.0): https://huggingface.co/Linzhan/UniMate/blob/174fc755ec248d0c98f27759b7a95648e7f05905/LICENSE'
+                Write-Host 'FLAN-T5 text encoder (Apache 2.0): https://huggingface.co/google/flan-t5-base/blob/7bcac572ce56db69c1ea7c8af255c5d7c9672fc2/README.md'
+                if ((Read-Host 'After reading both model terms, type ACCEPT to install UniMate for non-commercial use') -cne 'ACCEPT') {
+                    throw 'UniMate model terms were not accepted. Rerun Setup or Repair or resume components to try again.'
+                }
+                $setupState.licenses.unimate=$uniMateHash
+                Save-GuidedSetupJson $setupStatePath $setupState
+            }
+            Write-Host "Preparing UniMate in WSL distribution: $($probe.UniMate.Distribution)"
+            $uniMateArgs=@('-u',(Join-Path $InstallRoot 'installer\install_unimate.py'),'--install-root',$InstallRoot,
+                '--distribution',$probe.UniMate.Distribution,'--accept-model-licenses')
+            Invoke-GuidedSetupCommand $nativePython $uniMateArgs
+            $uniMate=Read-GuidedSetupJson (Join-Path $InstallRoot 'runtime\unimate\local.json')
+            if ($uniMate.enabled -isnot [bool]) { throw 'UniMate did not return verified local runtime settings. Run Repair or resume components again.' }
+            if (-not $uniMate.enabled) { Write-Host 'The existing disabled UniMate preference was preserved.' }
+        } $null $uniMateReason
     }
     $pending=@((@('animations')+$selected) | Where-Object {$setupState.components[$_].status -ne 'ready'})
     if ($pending.Count) {

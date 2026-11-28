@@ -1,17 +1,28 @@
 """Generate reusable motions, or transactionally add one to an existing rigged model."""
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json, subprocess, sys, time, traceback, uuid
 from generated_animations import (PROVENANCE_FIELDS, SOURCE_FILES, digest, finish_source,
                                   library_path, load_motion, validate_skeleton)
-from generated_animation_runtime import command, load_config, stop_runtime
+from generated_animation_runtime import clear_unimate_snapshot, command, load_config, stop_generation_runtime
 from studio_import import validate_glb
 from studio_workspace import read, write
 
 ROOT=Path(__file__).resolve().parent
 
 def generate(folder):
-    config=load_config(ROOT);manifest=read(folder/'manifest.json')
+    manifest=read(folder/'manifest.json')
+    if manifest.get('engine')=='unimate':
+        from generated_creature_motion import finish_bound_source
+        from unimate_runtime import generate as generate_unimate
+
+        write(folder/'status.json',dict(state='running',stage='Preparing the selected rig for UniMate',progress=5))
+        candidate,provenance=generate_unimate(ROOT,folder)
+        write(folder/'status.json',dict(state='running',stage='Saving the animation and preview',progress=95))
+        finish_bound_source(folder,candidate,provenance)
+        return
+    config=load_config(ROOT)
     write(folder/'runtime-config.json',config)
     write(folder/'status.json',dict(state='running',stage='Loading the CPU animation runtime',progress=5))
     subprocess.run(command(ROOT,folder,config),check=True,timeout=config['timeout_seconds']+30,
@@ -79,12 +90,20 @@ def apply_update(folder):
     library=library_path(request['library_root'],request['animation_id'])
     manifest=read(library/'manifest.json')
     if read(library/'status.json',{}).get('state')!='done':raise ValueError('This animation is not ready.')
-    for filename in ('motion.npz','skeleton.json'):
-        item=library/filename
-        if item.is_symlink() or digest(item)!=manifest['files'][filename]['sha256']:
-            raise ValueError('The saved animation source changed. Generate or import a new entry.')
-    load_motion(library/'motion.npz',manifest['frames'])
-    skeleton=validate_skeleton(read(library/'skeleton.json'))
+    in_place=request.get('in_place') is True
+    if manifest.get('rig_signature'):
+        from generated_creature_motion import append_creature_preview
+        append_motion=partial(append_creature_preview,library=library,manifest=manifest,in_place=in_place)
+    else:
+        for filename in ('motion.npz','skeleton.json'):
+            item=library/filename
+            if item.is_symlink() or digest(item)!=manifest['files'][filename]['sha256']:
+                raise ValueError('The saved animation source changed. Generate or import a new entry.')
+        load_motion(library/'motion.npz',manifest['frames'])
+        skeleton=validate_skeleton(read(library/'skeleton.json'))
+        append_motion=partial(append_generated_motion,motion_path=library/'motion.npz',skeleton=skeleton,
+                              clip_name=manifest['clip_name'],provenance=manifest['provenance'],
+                              target_mapping=previous_result.get('humanoid_mapping'),in_place=in_place)
     source=folder/('source.glb' if deferred else 'model.glb')
     before=validate_glb(source)
     if any(clip.get('name')==manifest['clip_name'] for clip in before.get('animations',[])):
@@ -96,10 +115,7 @@ def apply_update(folder):
         # nesting level that can exceed Windows path limits during atomic writes.
         stage=Path(temporary) if deferred else Path(temporary)/uuid.uuid4().hex
         if not deferred:stage.mkdir()
-        options=dict(motion_path=library/'motion.npz',skeleton=skeleton,clip_name=manifest['clip_name'],
-                     provenance=manifest['provenance'],target_mapping=previous_result.get('humanoid_mapping'),
-                     in_place=request.get('in_place') is True)
-        report=append_generated_motion(source,stage/'model.glb',**options)
+        report=append_motion(source,stage/'model.glb')
         after=validate_glb(stage/'model.glb')
         if len(after.get('animations',[]))!=len(before.get('animations',[]))+1:
             raise ValueError('The updated model did not retain its animation set.')
@@ -107,7 +123,7 @@ def apply_update(folder):
         for lod in sorted((folder/'LODs').glob('LOD*.glb')):
             target=stage/'LODs'/lod.name
             target.parent.mkdir(exist_ok=True)
-            append_generated_motion(lod,target,**options)
+            append_motion(lod,target)
             files.append('LODs/'+lod.name)
         if request.get('update_blend'):
             blender=find_blender()
@@ -150,13 +166,14 @@ def apply(folder):
 
 def main(folder):
     folder=Path(folder).resolve()
+    action=None
     try:
         action='apply' if (folder/'generated-animation-request.json').is_file() else read(folder/'settings.json',{}).get('generated_animation_action')
         if action=='generate':generate(folder)
         elif action=='apply':apply(folder)
         else:raise ValueError('Unknown animation operation.')
     except Exception as error:
-        stop_runtime(ROOT,folder)
+        stop_generation_runtime(ROOT,folder)
         traceback.print_exc()
         # Paths and runtime configuration belong in the private log, never in API errors.
         message=str(error) if isinstance(error,ValueError) and not any(c in str(error) for c in ('/','\\')) else 'Animation preparation failed. The original models and saved motions are preserved.'
@@ -170,6 +187,9 @@ def main(folder):
         else:
             write(folder/'status.json',dict(state='error',stage='Animation preparation failed',progress=0,error=message))
         return 1
+    finally:
+        if action=='generate' and read(folder/'manifest.json',{}).get('engine')=='unimate':
+            clear_unimate_snapshot(folder)
     return 0
 
 if __name__=='__main__':sys.exit(main(sys.argv[1]))

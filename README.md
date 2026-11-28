@@ -210,18 +210,39 @@ Choose **Advanced** on the original unrigged humanoid to add forearm twist bones
 Use rigid hands for simple geometry or enable **Articulated fingers** on a character
 whose fingers are separated. Auto uses the existing humanoid rigging workflow.
 
+On a completed compatible humanoid, open **Animate → Edit rig** in Desktop or
+Server. Select a joint and drag an axis or edit its coordinates in metres. Use
+the elbow bend slider and switch between **Original** and **Adjusted** to compare
+the deformation at the same angle. **Save rig copy** creates a linked model with
+the current skin weights and clips. Use **Export → Blender** to open the refined
+rig with its clips in Blender.
+
 Choose **Creature** for an unrigged non-humanoid mesh. Review the predicted skeleton
 in the 3D editor, adjust endpoints or edit chains, then calculate skin weights.
-Choose a deformation check or a procedural quadruped, serpentine or wing-flap
-preview loop. Review the result before exporting GLB or FBX. The preview loops
-depend on the skeleton anatomy.
+Studio suggests **Quadruped walk** when it recognizes four supporting leg chains.
+You can also choose **Quadruped trot**. The selected gait is fitted to the
+skinned paws on flat ground. The rig stays available if the paw checks leave
+the gait unavailable. Studio suggests **Bird flight** when it recognizes two
+articulated wings and the bird's forward direction. Start with the wings spread
+in the rest pose. The deformation check and the earlier stride, serpentine
+and wing-flap previews remain selectable.
 
-On a completed skinned model, open the **Creature** tab in Animation. Studio
-checks the existing hierarchy and shows the loops it can generate. Adjust duration,
-cycle count and intensity, then save the clip on the same model. **Creature swim**
-contracts and reopens the bell and offers controls for wave delay and vertical
-travel. Review playback from **Added**. Independent tentacle motion depends on the
-existing bones and skin weights.
+In **Creatures → Presets**, play animated reference cards for quadrupeds, birds,
+jellyfish and serpentine rigs. To use a preset, select a compatible rig and choose
+**Use preset**. Adjust duration, cycle count and intensity before saving the clip
+on the selected model. **Creature swim** also offers wave delay and vertical
+travel. Independent tentacle motion depends on the rig bones and skin weights.
+Review the saved clip in **Added**.
+
+Compatible imported GLBs use their embedded skeleton. Studio detects the family
+and lists compatible recipes. **Quadruped walk** places the paws in four beats.
+**Quadruped trot** alternates diagonal pairs and defaults to four cycles in four
+seconds. Both procedural clips carry forward root motion and check the skinned
+paw contacts. Accumulate root displacement between repeats for continuous forward
+movement in a game engine.
+**Bird flight** is a flapping loop in place with a gentle rise and fall. It
+defaults to four wingbeats in three seconds and uses the existing wing chains
+and skin weights.
 
 The library uses the **free Standard editions** of Quaternius Universal Animation Libraries 1 and 2 under **CC0-1.0**. Entries cover locomotion, crouching, jumping, a ledge climb with root motion, interactions, combat, reactions and emotes. Card previews show each motion on its source mannequin. The retargeter adapts timing, body and finger rotations, and root travel to the fitted rig. Review grips, foot contacts, props and transitions on the target character.
 

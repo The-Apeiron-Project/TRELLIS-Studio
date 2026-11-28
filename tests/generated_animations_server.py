@@ -41,11 +41,15 @@ def run():
                 call(base,'POST','/api/v1/my-animations',402,alice,json={'prompt':'A second walk'})
                 assert set(workspace.generated_animations.iterdir())==before
                 call(base,'GET',first['status_url'],404,bob)
+                call(base,'DELETE',first['status_url'],404,bob)
+                call(base,'DELETE',first['status_url'],409,alice)
                 call(base,'POST',first['status_url']+'/cancel',404,bob)
                 assert call(base,'GET','/api/my-animations',client=bob).json()['animations']==[]
                 call(base,'POST',first['status_url']+'/cancel',client=alice)
                 assert store.get_user(users['alice']['id'])['credits_available']==1
                 assert read(workspace.job_folder(first['id'])/'status.json')['state']=='cancelled'
+                assert call(base,'DELETE',first['status_url'],client=alice).json()=={'ok':True}
+                call(base,'GET',first['status_url'],404,alice)
                 second=call(base,'POST','/api/my-animations',202,alice,json={'name':'Saved motion','prompt':'Crouch then stand'}).json()
                 def launch(folder,script,source_id=None):
                     assert script=='generated_animation_worker.py'
@@ -78,6 +82,7 @@ def run():
                 assert next(row for row in store.jobs(users['alice']['id']) if row['id']==applied['operation_id'])['credit_cost']==0
                 assert (model/'model.glb').read_bytes()==original
                 call(base,'GET',applied['status_url'],404,bob)
+                call(base,'DELETE',second['status_url'],409,alice)
                 call(base,'POST',f'/api/v1/models/{identifier}/my-animations',409,alice,json={'animation_id':second['id']})
                 assert any(row['id']==second['id'] for row in call(base,'GET','/api/my-animations',client=alice).json()['animations'])
                 store.update_user(admin['id'],users['bob']['id'],dict(disk_limit_bytes=0))
@@ -123,6 +128,13 @@ def run():
                     assert {p.name for p in operation.iterdir()}<={'operation.json','status.json','generation.log'}
                 call(base,'POST',f'/api/v1/models/{identifier}/my-animations',409,alice,
                     json={'animation_id':second['id']})
+                installed=(model/'model.glb').read_bytes()
+                installed_lod=(model/'LODs'/'LOD0.glb').read_bytes()
+                third_url=f'/api/v1/my-animations/{third["id"]}'
+                assert call(base,'DELETE',third_url,client=alice).json()=={'ok':True}
+                call(base,'GET',third_url,404,alice)
+                assert (model/'model.glb').read_bytes()==installed
+                assert (model/'LODs'/'LOD0.glb').read_bytes()==installed_lod
                 assert len([row for row in store.user_ledger(users['alice']['id']) if row['delta']==-1])==1
             with serve(data) as (base,state):
                 alice,_=login(base,'alice')

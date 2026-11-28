@@ -3,9 +3,9 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {icon} from './card-menu.js?v=2.6.1';
 
-// One shared renderer serves only visible cards. The GLBs contain real generated clips.
-export function createPersonalMotionPreviews(){
- const width=280,height=290,cards=new Set(),cache=new Map(),loader=new GLTFLoader();
+// One shared renderer serves only visible cards. Each GLB carries the animation used by its card.
+export function createPersonalMotionPreviews({landscape=false}={}){
+ const width=landscape?360:280,height=landscape?208:290,cards=new Set(),cache=new Map(),loader=new GLTFLoader();
  let renderer,raf=0,last=0,active=true;
  try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});}
  catch{return {attach(container){container.dataset.error='3D preview unavailable';},clear(){},setActive(){}};}
@@ -19,6 +19,20 @@ export function createPersonalMotionPreviews(){
  const pending=new Map();
  const observer=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){pending.get(entry.target)?.();pending.delete(entry.target);observer.unobserve(entry.target);}},{rootMargin:'120px'});
  const v=new THREE.Vector3();
+ function landscapeEye(box,center,family){
+  const direction={quadruped:[1,.32,.73],serpentine:[1.25,1,.72],jellyfish:[.32,.2,1]}[family]||[.6,.24,1];
+  const eye=new THREE.Vector3(...direction).normalize();
+  const right=new THREE.Vector3(0,1,0).cross(eye).normalize(),up=new THREE.Vector3().crossVectors(eye,right);
+  const tan=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),padding=family==='bird'?1.32:1.2;
+  const corner=new THREE.Vector3();
+  let distance=.1;
+  for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
+   corner.set(x,y,z).sub(center);
+   const fit=Math.max(Math.abs(corner.dot(right))/camera.aspect,Math.abs(corner.dot(up)))/tan;
+   distance=Math.max(distance,corner.dot(eye)+fit*padding);
+  }
+  return eye.multiplyScalar(distance);
+ }
  function draw(card,time){
   if(!card.model||!card.context)return;
   scene.add(card.model);card.mixer.setTime(time%Math.max(card.duration,.001));card.model.updateMatrixWorld(true);
@@ -43,7 +57,7 @@ export function createPersonalMotionPreviews(){
  }
  return {
   attach(container,motion){
-   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;canvas.setAttribute('role','img');canvas.setAttribute('aria-label',`Generated animation preview: ${motion.name}`);
+   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;canvas.setAttribute('role','img');canvas.setAttribute('aria-label',`Animation preview: ${motion.name}`);
    const toggle=document.createElement('button');toggle.type='button';toggle.className='personal-preview-toggle';toggle.append(icon('play'),document.createTextNode('Play'));toggle.setAttribute('aria-label',`Play preview: ${motion.name}`);toggle.setAttribute('aria-pressed','false');toggle.disabled=true;
    container.append(canvas,toggle);container.dataset.loading='true';
    const card={container,canvas,context:canvas.getContext('2d'),url:motion.preview_url,playing:false,paused:false,hover:false,started:performance.now()};cards.add(card);
@@ -57,7 +71,14 @@ export function createPersonalMotionPreviews(){
     card.model=clone(gltf.scene);card.model.traverse(o=>{if(o.isMesh)o.frustumCulled=false;});
     card.model.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(card.model,true),size=box.getSize(new THREE.Vector3()),h=Math.max(size.y,.2);
     card.center=box.getCenter(new THREE.Vector3());card.center.y=box.min.y+h*.52;
-    card.eye=new THREE.Vector3(h*.9,h*.28,h*1.95);card.floor=box.min.y-.002;
+    if(landscape)card.eye=landscapeEye(box,card.center,motion.family);
+    else if(motion.family==='bird'){
+     const halfFov=THREE.MathUtils.degToRad(camera.fov/2);
+     const fitFov=Math.min(halfFov,Math.atan(Math.tan(halfFov)*camera.aspect));
+     const radius=box.getBoundingSphere(new THREE.Sphere()).radius;
+     card.eye=new THREE.Vector3(.6,.24,1).setLength(1.12*radius/Math.sin(fitFov));
+    }else card.eye=new THREE.Vector3(h*.9,h*.28,h*1.95);
+    card.floor=box.min.y-.002;
     card.root=motion.preview_root?card.model.getObjectByName(motion.preview_root):null;
     card.rootStart=card.root?.getWorldPosition(new THREE.Vector3())||new THREE.Vector3();
     card.mixer=new THREE.AnimationMixer(card.model);card.mixer.clipAction(animation).play();card.duration=animation.duration;

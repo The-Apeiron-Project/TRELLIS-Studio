@@ -6,6 +6,16 @@ from studio_workspace import ID, read, write
 FILES=('model.glb','model.blend','result.json','settings.json')
 
 
+def backup_file(source, target):
+    if os.name != 'nt':
+        try:
+            os.link(source, target)
+            return
+        except OSError:
+            pass
+    shutil.copy2(source, target)
+
+
 def replace_file(source, target):
     for attempt in range(30):
         try:
@@ -36,10 +46,7 @@ def recover(folder):
             restored = stage/'restore'/name
             restored.parent.mkdir(parents=True, exist_ok=True)
             restored.unlink(missing_ok=True)
-            try:
-                os.link(backup, restored)
-            except OSError:
-                shutil.copy2(backup, restored)
+            backup_file(backup, restored)
             replace_file(restored, target)
         elif name in data.get('missing', []):
             target.unlink(missing_ok=True)
@@ -101,10 +108,7 @@ def publish_operation(folder, operation, state, revision, allow_active=False):
                 continue
             backup = stage/'backup'/name
             backup.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                os.link(target, backup)
-            except OSError:
-                shutil.copy2(target, backup)
+            backup_file(target, backup)
         write(marker, dict(stage=stage.name, files=names, missing=missing))
         for name in removed:
             (folder/name).unlink(missing_ok=True)

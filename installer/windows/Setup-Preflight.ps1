@@ -79,6 +79,7 @@ function Read-SetupGpuManifest {
 function Get-SetupGpu([string]$RequestedUuid, [switch]$AllowReselect) {
     $unavailable=[pscustomobject][ordered]@{
         Name=''; MemoryMiB=0; Driver=''; Compute=''; Uuid=''; Profile=''; WindowsRuntime=''; UniRigRuntime=''
+        DeviceCount=0
         Supported=$false; UniRigSupported=$false; UniRigStatus=''; Experimental=$false; VramNotice=''
         Status='No NVIDIA CUDA GPU was detected. Workshop is available.'
     }
@@ -175,12 +176,15 @@ function Get-SetupGpu([string]$RequestedUuid, [switch]$AllowReselect) {
         }
         [pscustomobject][ordered]@{
             Name=$parts[1]; MemoryMiB=$memory; Driver=$parts[3]; Compute=$parts[4]; Uuid=$parts[0]; Profile=$profile
+            DeviceCount=0
             WindowsRuntime=$windowsRuntime; UniRigRuntime=$unirigRuntime
             Supported=$supported; UniRigSupported=$unirigSupported; Experimental=$experimental; VramNotice=$vramNotice
             UniRigStatus=if ($unirigStatus) { $unirigStatus } else { $status }
             Status=$status
         }
     })
+    foreach ($gpu in $gpus) { $gpu.DeviceCount=$gpus.Count }
+    $unavailable.DeviceCount=$gpus.Count
     if ($RequestedUuid) {
         $selected=$gpus | Where-Object Uuid -EQ $RequestedUuid | Select-Object -First 1
         if ($selected) { return $selected }
@@ -284,6 +288,78 @@ function Get-SetupWsl([string]$RequestedDistribution) {
         $result.Status="$distro is registered in WSL2. Setup will check it for UniRig."
     } elseif ($registration.Version -eq 1) {
         $result.Status="$distro uses WSL1. UniRig requires WSL2."
+    }
+    return $result
+}
+
+function Get-SetupUniMateDistribution([string]$Root,[string]$Requested) {
+    if (-not (Get-Command wsl.exe -CommandType Application -ErrorAction SilentlyContinue)) { return '' }
+    $registry='HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+    $default=(Get-ItemProperty -LiteralPath $registry -ErrorAction SilentlyContinue).DefaultDistribution
+    $registered=@(Get-ChildItem -LiteralPath $registry -ErrorAction SilentlyContinue | ForEach-Object {
+        $entry=Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue
+        if ($entry.Version -eq 2 -and $entry.DistributionName -match '^[A-Za-z0-9_.-]{1,80}$' -and
+            $entry.DistributionName -notin @('docker-desktop','docker-desktop-data')) {
+            [pscustomobject]@{Name=[string]$entry.DistributionName;Default=$_.PSChildName -eq $default}
+        }
+    })
+    if ($Requested) {
+        if ($Requested -in $registered.Name) { return [string]($registered | Where-Object Name -IEQ $Requested | Select-Object -First 1).Name }
+        return ''
+    }
+    $local=Read-SetupJson $Root 'runtime\unimate\local.json'
+    $shared=Read-SetupJson $Root 'config\runtime.json'
+    foreach ($preferred in @($local.distribution,$shared.wsl_distribution) | Where-Object {$_}) {
+        if ($preferred -in $registered.Name) { return [string]($registered | Where-Object Name -IEQ $preferred | Select-Object -First 1).Name }
+    }
+    return [string]($registered | Sort-Object -Property @{Expression='Default';Descending=$true},Name | Select-Object -First 1).Name
+}
+
+function Get-SetupUniMateManifestPath {
+    $manifestPath=Join-Path $PSScriptRoot 'unimate-manifest.json'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        $manifestPath=Join-Path $PSScriptRoot '..\unimate-manifest.json'
+    }
+    return $manifestPath
+}
+
+function Get-SetupUniMateManifestHash {
+    return (Get-FileHash -LiteralPath (Get-SetupUniMateManifestPath) -Algorithm SHA256).Hash
+}
+
+function Get-SetupUniMate([psobject]$Gpu,[string]$Root,[string]$RequestedDistribution) {
+    $result=[pscustomobject][ordered]@{Supported=$false; Distribution=''; Status=''}
+    $driverFloor=$null
+    try {
+        $manifest=Get-Content -LiteralPath (Get-SetupUniMateManifestPath) -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $policy=$manifest.hardware
+        if ($manifest.schema -ne 1 -or -not $policy.compute_capabilities.Count -or [int]$policy.minimum_vram_mib -le 0 -or
+            -not [version]::TryParse($policy.minimum_driver_version,[ref]$driverFloor)) {
+            throw 'Invalid UniMate compatibility policy.'
+        }
+    } catch {
+        $result.Status='The UniMate package manifest could not be verified. Run a complete Setup package.'
+        return $result
+    }
+    $driver=$null
+    if ($Gpu.DeviceCount -gt 1) {
+        $result.Status='This UniMate release requires one NVIDIA GPU visible to Windows and WSL2.'
+    } elseif (-not $Gpu.Uuid) {
+        $result.Status='UniMate requires a supported NVIDIA GPU and Windows driver.'
+    } elseif ($Gpu.Compute -notin $policy.compute_capabilities) {
+        $result.Status="This UniMate package supports NVIDIA compute capabilities $($policy.compute_capabilities -join ', ')."
+    } elseif ($Gpu.MemoryMiB -lt $policy.minimum_vram_mib) {
+        $result.Status="This UniMate package requires at least $($policy.minimum_vram_mib.ToString('N0')) MiB of detected VRAM."
+    } elseif (-not [version]::TryParse($Gpu.Driver,[ref]$driver) -or $driver -lt $driverFloor) {
+        $result.Status="Update the NVIDIA Windows driver to $driverFloor or newer for UniMate."
+    } else {
+        $result.Distribution=Get-SetupUniMateDistribution $Root $RequestedDistribution
+        if ($result.Distribution) {
+            $result.Supported=$true
+            $result.Status="Setup will verify Linux x64 and CUDA in $($result.Distribution) before downloading the models."
+        } else {
+            $result.Status='Install and initialize Ubuntu 22.04 under WSL2, then use Install UniMate motion generation in the Start menu.'
+        }
     }
     return $result
 }
@@ -421,6 +497,10 @@ function Get-SetupInstallPlan([string]$Root) {
                 $state.licenses.meshlib -ceq $manifest.native_workflows.meshlib_license_revision
         } catch { }
     }
+    $unimateAccepted=$false
+    if ($state.licenses.unimate) {
+        try { $unimateAccepted=$state.licenses.unimate -ceq (Get-SetupUniMateManifestHash) } catch { }
+    }
     return [pscustomobject][ordered]@{
         Saved=$saved
         NativeWorkflowsDefault=(-not $saved -and -not $existingInstallation)
@@ -437,6 +517,8 @@ function Get-SetupInstallPlan([string]$Root) {
         UltraTex='ultratex' -in $requested
         UltraTexLicenseAccepted=$ultraTexAccepted
         Kimodo='kimodo' -in $requested
+        UniMate='unimate' -in $requested
+        UniMateLicenseAccepted=$unimateAccepted
     }
 }
 
@@ -446,6 +528,7 @@ function Get-SetupPreflight {
     $config=Read-SetupJson -Root $InstallRoot -RelativePath 'config\runtime.json'
     $automaticGpu=-not $GpuUuid
     if ($automaticGpu) { $GpuUuid=[string]$config.gpu_uuid }
+    $uniMateDistribution=$WslDistribution
     if (-not $WslDistribution) { $WslDistribution=[string]$config.wsl_distribution }
     $blender=if ($PSBoundParameters.ContainsKey('BlenderPath')) { Test-SetupBlender -Path $BlenderPath } else { Find-SetupBlender -SavedPath ([string]$config.blender_path) }
     $gpu=Get-SetupGpu -RequestedUuid $GpuUuid -AllowReselect:$automaticGpu
@@ -455,6 +538,7 @@ function Get-SetupPreflight {
         Hi3D=(Get-SetupHi3d -Gpu $gpu)
         MultiviewTexture=(Get-SetupMultiviewTexture -Gpu $gpu)
         UltraTex=(Get-SetupUltraTex -Gpu $gpu)
+        UniMate=(Get-SetupUniMate -Gpu $gpu -Root $InstallRoot -RequestedDistribution $uniMateDistribution)
         Blender=$blender
         WSL=(Get-SetupWsl -RequestedDistribution $WslDistribution)
         Disk=(Get-SetupDisk -Root $InstallRoot)

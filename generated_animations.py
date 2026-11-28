@@ -1,16 +1,19 @@
 """Persistent, workspace-scoped canonical motions; independent of target characters."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import hashlib, json, re, shutil, time, uuid, zipfile
+import hashlib, json, logging, re, shutil, time, uuid, zipfile
 import numpy as np
 from api_contract import GeneratedAnimationCreate
 from studio_workspace import ID, read, write
 
 SOURCE_FILES = ('motion.npz', 'skeleton.json', 'preview.glb')
 PROVENANCE_FIELDS = {'engine','model','runtime','model_sha256','text_encoder_sha256','source_revision',
-                     'seed','prompt','duration','fps','steps','guidance','animation_id'}
+                     'seed','prompt','duration','fps','steps','guidance','animation_id','model_prompt','license',
+                     'board_peak_mib','board_total_mib','pytorch_peak_reserved_mib','source_model_sha256'}
 MAX_ENTRIES = 500
 MAX_PENDING = 8
+RETIRED = re.compile(r'^\.deleted-motion-[a-f0-9]{32}$')
+LOG = logging.getLogger(__name__)
 
 def digest(path):
     value=hashlib.sha256()
@@ -88,9 +91,19 @@ def clip_name(identifier, name):
     return 'Generated_'+identifier[:8]+'_'+label[:60]
 
 def record(folder):
-    folder=Path(folder);manifest=read(folder/'manifest.json',{});state=read(folder/'status.json',{})
+    folder=Path(folder)
+    try:
+        manifest=read(folder/'manifest.json',{})
+        state=read(folder/'status.json',{})
+    except FileNotFoundError:
+        # The directory may have been atomically removed while the library was read.
+        return None
     if not manifest:return None
     result={key:manifest.get(key) for key in ('name','prompt','duration','seed','fps','frames','created','clip_name','provenance','preview_root')}
+    result['family']=manifest.get('family','humanoid')
+    result['rig_bound']=bool(manifest.get('rig_signature') or manifest.get('engine')=='unimate')
+    result['engine']='unimate' if result['rig_bound'] else 'kimodo'
+    if manifest.get('source_model_id'):result['source_model_id']=manifest['source_model_id']
     result.update(id=folder.name,state=state.get('state','error'),stage=state.get('stage',''),progress=state.get('progress',0),
                   preview_url=f'/api/my-animations/{folder.name}/files/preview.glb' if state.get('state')=='done' and (folder/'preview.glb').is_file() else None)
     result['files']={filename:f'/api/my-animations/{folder.name}/files/{filename}' for filename in SOURCE_FILES
@@ -103,20 +116,51 @@ def list_records(root):
     entries=[record(path) for path in root.iterdir() if ID.fullmatch(path.name) and path.is_dir() and path.resolve()==path] if root.is_dir() else []
     return sorted((item for item in entries if item),key=lambda item:item['created'],reverse=True)
 
-def create_entry(root, recipe, provenance=None):
-    recipe=GeneratedAnimationCreate.model_validate(recipe).model_dump()
+def discard_entry(root, identifier):
+    folder=library_path(root,identifier)
+    retired=folder.with_name('.deleted-motion-'+identifier)
+    if retired.resolve()!=retired or retired.exists():
+        raise FileExistsError('The animation is already being removed.')
+    # Publish the disappearance atomically before purging individual files.
+    folder.rename(retired)
+    # Retry any earlier purge that was interrupted or held open by a preview.
+    try:
+        for entry in folder.parent.iterdir():
+            if RETIRED.fullmatch(entry.name) and entry.resolve()==entry and entry.is_dir():
+                try:
+                    shutil.rmtree(entry)
+                except OSError:
+                    LOG.warning('A deleted personal animation folder still needs disk cleanup: %s',entry.name)
+    except OSError:
+        LOG.warning('Could not list files awaiting cleanup in the personal animation library.')
+
+def create_entry(root, recipe, provenance=None, *, source_path=None, source_result=None, family='humanoid'):
+    recipe=GeneratedAnimationCreate.model_validate(recipe).model_dump(exclude_none=True)
+    if (recipe['engine']=='unimate') != (source_path is not None):
+        raise ValueError('UniMate requires a private snapshot of the selected rig.')
     if recipe['name']=='New animation':recipe['name']=recipe['prompt'][:70]
     root=Path(root).resolve();root.mkdir(parents=True,exist_ok=True)
     entries=list_records(root)
     if len(entries)>=MAX_ENTRIES:raise ValueError('The personal animation library has reached its limit.')
     if sum(item['state'] in ('queued','running') for item in entries)>=MAX_PENDING:raise ValueError('Wait for pending animation generations to finish.')
     identifier=uuid.uuid4().hex
-    manifest=dict(recipe,id=identifier,created=time.time(),fps=30,frames=round(recipe['duration']*30),
+    manifest=dict(recipe,id=identifier,created=time.time(),fps=30,frames=round(recipe['duration']*30),family=family,
                   clip_name=clip_name(identifier,recipe['name']),provenance={k:v for k,v in (provenance or {}).items() if k in PROVENANCE_FIELDS})
     with TemporaryDirectory(prefix='.generated-motion-',dir=root) as temporary:
         staged=Path(temporary)
         write(staged/'manifest.json',manifest)
-        write(staged/'settings.json',dict(name=recipe['name'],source_kind='generated_animation',generated_animation_action='generate'))
+        if source_path is not None:
+            source_path=Path(source_path)
+            before=source_path.stat()
+            if source_path.resolve()!=source_path or not source_path.is_file():
+                raise ValueError('The selected model is unavailable.')
+            shutil.copyfile(source_path,staged/'source.glb')
+            after=source_path.stat()
+            if (before.st_mtime_ns,before.st_size,before.st_ino)!=(after.st_mtime_ns,after.st_size,after.st_ino):
+                raise ValueError('The selected model changed. Reopen it before generating.')
+            write(staged/'source-result.json',source_result or {})
+        write(staged/'settings.json',dict(name=recipe['name'],source_kind='generated_animation',
+                                         generated_animation_action='generate',generated_animation_engine=recipe['engine']))
         write(staged/'status.json',dict(state='queued',stage='Waiting to generate animation',progress=0))
         staged.rename(root/identifier)
     return root/identifier

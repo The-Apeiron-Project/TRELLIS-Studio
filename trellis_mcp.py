@@ -127,8 +127,10 @@ async def get_generated_animation(animation_id:Identifier)->dict[str,Any]:
 
 @tool()
 async def generate_animation(recipe:GeneratedAnimationCreate)->dict[str,Any]:
-    """Generate and save a reusable humanoid body motion from text. Returns immediately; poll get_generated_animation. The standard library and existing models remain unchanged."""
-    return await api('POST','/my-animations',recipe.model_dump(exclude_none=True))
+    """Queue Kimodo for a humanoid motion or UniMate for a selected source rig. Poll get_generated_animation."""
+    payload=recipe.model_dump(exclude_none=True)
+    if recipe.engine=='kimodo':payload.pop('engine')
+    return await api('POST','/my-animations',payload)
 
 @tool(destructive=True)
 async def cancel_animation_generation(animation_id:Identifier)->dict[str,Any]:

@@ -99,9 +99,14 @@ def install(app,g):
                 summary='Read a saved generated motion or generation progress')
     def generated_animation(identifier:Identifier):return generated_record(g['generated_animation'](identifier))
 
+    @router.delete('/my-animations/{identifier}',tags=['Animation'],summary='Delete one saved personal animation',
+                   description='Removes the personal library entry and its source files. Clips already added to models remain in those models.')
+    async def delete_generated_animation(identifier:Identifier):
+        return await g['delete_generated_animation'](identifier)
+
     @router.post('/my-animations',tags=['Animation'],status_code=202,response_model=GeneratedAnimationAccepted,
                  summary='Generate one reusable motion from text',
-                 description='Requires an administrator-configured local runtime. Saves a canonical motion independent of any character. Applying it later does not regenerate it.')
+                 description='Select Kimodo for a canonical humanoid motion or UniMate for a two-second motion on the selected rig. Requires the corresponding local runtime.')
     async def generate_animation(data:GeneratedAnimationCreate):
         result=await g['generate_animation'](data)
         return dict(result,status_url='/api/v1/my-animations/'+result['id'])
@@ -113,9 +118,14 @@ def install(app,g):
                 summary='Download the motion preview, canonical NPZ or skeleton JSON')
     def generated_animation_file(identifier:Identifier,filename:str):return g['generated_animation_file'](identifier,filename)
 
+    @router.get('/models/{identifier}/my-animations/options',tags=['Animation'],response_model=GeneratedAnimationTarget,
+                summary='Check whether the model can be used for UniMate text animation')
+    def generated_animation_options(identifier:Identifier):
+        return g['generated_animation_options'](identifier)
+
     @router.post('/models/{identifier}/my-animations',tags=['Animation'],status_code=202,response_model=AnimationAccepted,
                  summary='Add a saved generated motion to the selected rigged model',
-                 description='Retargets without new inference or a new model card. Retains the model ID, geometry, materials, skinning and existing clips. Poll status_url until completion; in_place only controls root travel.')
+                 description='Retargets Kimodo motions or applies a UniMate motion to the same rest skeleton. Retains the model ID, geometry, materials, skinning and existing clips. Poll status_url until completion. The in_place flag only controls horizontal root travel.')
     async def apply_generated_animation(identifier:Identifier,data:GeneratedAnimationApply):
         return animation_accepted(await g['apply_generated_animation'](identifier,data))
 
@@ -308,6 +318,16 @@ def install(app,g):
                  response_model=JobAccepted, summary='Complete a creature rig and optionally apply a preview loop')
     async def rig_complete(identifier: Identifier, data: CreatureRigCompletion):
         return accepted(await legacy('POST', f'/api/jobs/{identifier}/rig-complete', data.model_dump()))
+
+    @router.get('/models/{identifier}/rig-refinement', tags=['Animation'],
+                summary='Inspect editable rest-pose joints on a finished humanoid rig')
+    async def rig_refinement(identifier: Identifier):
+        return await legacy('GET', f'/api/jobs/{identifier}/rig-refinement')
+
+    @router.post('/models/{identifier}/rig-refinement', tags=['Animation'], status_code=202,
+                 response_model=JobAccepted, summary='Save a humanoid rest-pose edit as a linked model')
+    async def save_rig_refinement(identifier: Identifier, data: RigRefinement):
+        return await legacy('POST', f'/api/jobs/{identifier}/rig-refinement', data.model_dump(mode='json'))
 
     def animation_accepted(result):
         if 'operation_id' not in result:

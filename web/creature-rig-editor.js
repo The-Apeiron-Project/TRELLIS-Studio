@@ -1,3 +1,5 @@
+import {detectedCreatureFamily} from './creature-motions.js?v=animation-tracks';
+
 export function isCreatureRig(job) {
   return job?.settings?.rig_options?.mode === 'creature' || Boolean(job?.result?.creature_rig);
 }
@@ -9,6 +11,14 @@ export function isCreatureRigDraft(job) {
 
 const endpoints = ['head', 'tail'];
 const defaultMotion = 'test';
+const firstMotions = [
+  {id: 'quadruped_walk', label: 'Quadruped walk', family: 'quadruped',
+    description: 'The walk travels forward and uses planted paws for ground contact.'},
+  {id: 'quadruped_trot', label: 'Quadruped trot', family: 'quadruped',
+    description: 'The trot travels forward with diagonal pairs of paws moving together.'},
+  {id: 'bird_flight', label: 'Bird flight', family: 'bird',
+    description: 'The bird flaps its wings in place with a slight rise and fall.'},
+];
 const samePoint = (a, b) => Math.hypot(...a.map((value, axis) => value - b[axis])) < 1e-6;
 
 export function descendants(bones, name) {
@@ -71,6 +81,7 @@ export function createCreatureRigEditor({api, viewer, startJob, isBusy, onVisibi
   const connected = $('creatureMoveJoined');
   const segments = $('creatureChainSegments');
   const motion = $('creatureMotion');
+  const familySummary = $('creatureRigFamily');
   const status = $('creatureRigStatus');
   const add = $('creatureAddBranch');
   const split = $('creatureSplitBone');
@@ -161,6 +172,39 @@ export function createCreatureRigEditor({api, viewer, startJob, isBusy, onVisibi
     refreshViewer();
   }
 
+  function updateMotionHint() {
+    const preset = firstMotions.find(item => item.id === motion.value);
+    let hint = motion.value === 'none' ? 'Save the rig without adding a motion.' : 'Choose a motion to include with this rig.';
+    if (preset) {
+      const required = preset.family === 'bird' ? 'two wing chains and a clear heading' : 'four distinct leg chains';
+      hint = draft?.family?.id === preset.family ? preset.description
+        : `This motion requires ${required}. Studio checks the edited skeleton before creating it.`;
+    }
+    $('creatureMotionHint').textContent = hint;
+  }
+
+  function configureFirstMotion(data) {
+    const report = data.creature_family;
+    const family = detectedCreatureFamily(report);
+    draft.family = family;
+    familySummary.hidden = !report;
+    familySummary.dataset.detected = String(Boolean(family));
+    familySummary.querySelector('strong').textContent = family ? `${family.label} detected` : 'Creature type needs review';
+    const anatomy = family?.id === 'bird' ? 'two wing chains and a usable heading' : 'four supporting leg chains';
+    familySummary.querySelector('p').textContent = family ? `The predicted skeleton has ${anatomy}.`
+      : report?.reason || 'Review the skeleton and choose a motion for it.';
+
+    for (const [index, {id, label}] of firstMotions.entries()) {
+      const existing = motion.querySelector(`option[value="${id}"]`);
+      if (report || data.motion === id) {
+        if (!existing) motion.add(option(id, label), index + 1);
+      } else existing?.remove();
+    }
+    const saved = [...motion.options].some(item => item.value === data.motion);
+    motion.value = saved ? data.motion : family?.firstMotion ?? defaultMotion;
+    updateMotionHint();
+  }
+
   function move(endpoint, position) {
     const bone = currentBone();
     if (locked() || !bone) return;
@@ -172,6 +216,7 @@ export function createCreatureRigEditor({api, viewer, startJob, isBusy, onVisibi
     places[point].onclick = () => setPlacement(placement === point ? null : point);
   }
   selection.onchange = () => showBone(selection.value);
+  motion.onchange = updateMotionHint;
   parent.onchange = () => {
     const bone = currentBone();
     if (bone?.parent) bone.parent = parent.value;
@@ -224,7 +269,7 @@ export function createCreatureRigEditor({api, viewer, startJob, isBusy, onVisibi
           || !/^[a-f0-9]{64}$/.test(data.revision)) throw Error('The editable skeleton is unavailable.');
       draft = {id, revision: data.revision, predicted: data.bones,
         bones: structuredClone(data.edited_bones || data.bones), limit: data.max_bones || 512};
-      motion.value = [...motion.options].some(item => item.value === data.motion) ? data.motion : defaultMotion;
+      configureFirstMotion(data);
       connected.checked = true;
       segments.value = 3;
       form.hidden = false;

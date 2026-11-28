@@ -93,11 +93,13 @@ try:
         model = validate_glb(stage / 'model.glb')
     elif request.get('creature_motion') is not None:
         from creature_motion_edit import write_creature_clip
+        from creature_rig import GLB_CREATURE_MOTIONS
 
         status('running', 'Generating a procedural motion on the existing rig', 35)
         motion = write_creature_clip(source, stage / 'model.glb', request['creature_motion'])
-        status('running', 'Saving the Blender companion', 72)
-        run_blender('animation_blend.py', 240)
+        if request.get('needs_blender', True):
+            status('running', 'Saving the Blender companion', 72)
+            run_blender('animation_blend.py', 240)
         model = validate_glb(stage / 'model.glb')
         clip = motion['clip']
         if clip_names(model) != clip_names(source_data) + Counter({clip: 1}):
@@ -106,6 +108,8 @@ try:
             dict(id='creature_' + motion['effective_motion'], name=clip, clip=clip,
                  duration_s=motion['duration_s'], source='TRELLIS Studio procedural motion')
         ]}
+        if motion['effective_motion'] in GLB_CREATURE_MOTIONS:
+            authored[motion['effective_motion']] = motion
     else:
         previous = {clip['id']: clip for clip in animation_recipes(source_data)}
         changed = [clip['id'] for clip in request['clips'] if previous.get(clip['id']) != clip]
@@ -143,7 +147,8 @@ try:
             removed_files.append(motion_path.name)
     write(stage/'result.json', result)
     write(stage/'settings.json', settings)
-    edited_files = (*FILES, *prepare_lod_clips(JOB, stage))
+    edited_files = (*(name for name in FILES if name != 'model.blend' or (stage / name).is_file()),
+                    *prepare_lod_clips(JOB, stage))
     changed_files = (*edited_files, *removed_files)
     marker = JOB/'animation-transaction.json'
     if not linked:
@@ -169,7 +174,8 @@ try:
     else:
         marker.unlink()
     message = 'Animation removed' if removing else 'Animations saved to model'
-    status('ready' if defer_publish else 'done', message, 100, result=result, removed_files=removed_files)
+    status('ready' if defer_publish else 'done', message, 100, result=result, removed_files=removed_files,
+           updated_files=edited_files)
 except Exception as error:
     traceback.print_exc()
     if linked:

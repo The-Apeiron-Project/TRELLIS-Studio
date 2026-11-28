@@ -115,6 +115,7 @@
 !/tests/pixal3d_generation.py
 !/tests/queue_retry.py
 !/tests/presentation_turntable.py
+!/tests/collection_preview_cache.py
 !/tests/server_store.py
 !/tests/server_lan.py
 !/tests/rig_landmarks.py
@@ -260,6 +261,14 @@
 !/UniRig/transfer-skin.py
 /animations/*
 !/animations/library.json
+!/animations/creature-previews/
+/animations/creature-previews/*
+!/animations/creature-previews/quadruped.glb
+!/animations/creature-previews/bird.glb
+!/animations/creature-previews/jellyfish.glb
+!/animations/creature-previews/serpentine.glb
+!/animations/creature-previews/NOTICE.md
+!/creature_preset_catalogue.py
 /integrations/*
 !/integrations/Register-Codex.ps1
 /unity/*
@@ -385,6 +394,11 @@
 
 # Persistent personal motions and generation progress UI; runtime data stay private.
 !/generated_animations.py
+!/generated_creature_motion.py
+!/generated_bound_preview.py
+!/unimate_runtime.py
+!/unimate_rig.py
+!/unimate_runner.py
 !/generated_animation_api.py
 !/generated_animation_runtime.py
 !/generated_animation_runner.py
@@ -400,6 +414,8 @@
 !/tests/generated_animations_server.py
 !/tests/generated_animation_updates.py
 !/tests/generated_animation_runtime.py
+!/tests/generated_bound_motions.py
+!/tests/unimate_runtime.py
 !/tests/generated_animation_mcp.py
 !/tests/check_text_encoding.py
 !/docs/MOTION_GENERATION.md
@@ -413,6 +429,14 @@
 !/installer/windows/Install-Kimodo.ps1
 !/tests/kimodo_installer.py
 !/tests/kimodo_windows.ps1
+
+# Optional, pinned UniMate setup. Runtime copies and downloaded weights stay private.
+!/installer/install_unimate.py
+!/installer/unimate_install_linux.py
+!/installer/unimate-manifest.json
+!/installer/requirements-unimate.lock.json
+!/tests/unimate_installer.py
+!/tests/unimate_windows.ps1
 
 !/gpu_runtime.py
 !/installer/windows/Setup-Preflight.ps1
@@ -433,7 +457,16 @@
 
 # Advanced humanoid rigs and editable creature skeletons.
 !/rig_profiles_blender.py
+!/rig_refinement.py
+!/rig_refinement_api.py
+!/rig_refinement_worker.py
+!/web/rig-refinement.js
+!/web/rig-refinement-viewer.js
+!/web/rig-refinement.css
+!/tests/rig_refinement_core.py
 !/creature_rig.py
+!/creature_rig_detection.py
+!/quadruped_walk.py
 !/creature_motion.py
 !/creature_verification.py
 !/UniRig/apply-creature.py
@@ -451,7 +484,9 @@
 !/tests/creature_rig_editor.mjs
 !/creature_motion_edit.py
 !/web/creature-motions.js
+!/web/creature-preset-gallery.js
 !/tests/creature_motion_edit.py
+!/tests/creature_rig_detection.py
 
 # Optional native ComfyUI workflow profiles. Runtimes and weights stay local.
 !/comfy_profiles.py
@@ -514,3 +549,4 @@
 !/docs/RELEASE_3.15.1.md
 !/docs/RELEASE_3.15.2.md
 !/docs/RELEASE_3.15.3.md
+!/docs/RELEASE_3.15.4.md

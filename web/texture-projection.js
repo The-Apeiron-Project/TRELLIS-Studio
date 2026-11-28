@@ -3,14 +3,16 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
     fitLinkedAffine,
     fitOverlayRect,
+    fitOverlayToSilhouette,
     mapPoint,
     polygonBounds,
+    projectionImageContent,
     scaleOverlay,
     validatePolygon,
     simplifyLasso,
-} from './texture-projection-geometry.js?v=3.9.0-resize';
+} from './texture-projection-geometry.js?v=silhouette-fit';
 import { button, dialog, el, field, input, select } from './workbench-ui.js?v=3.4.0';
-import { matchTextureProjectionCamera, readReferenceSilhouette } from './texture-projection-auto-align.js?v=3.7.0';
+import { inferFrontYaw, matchTextureProjectionCamera, projectionWorldPose, readReferenceSilhouette } from './texture-projection-auto-align.js?v=reference-front-1';
 import { createGameCopyRegions } from './game-copy-regions.js?v=native-options';
 
 const MATCH_RENDER_SIZE = 128;
@@ -70,17 +72,35 @@ function loadImage(url) {
     });
 }
 
-function referenceSilhouetteFor(image) {
+function referencePixels(image) {
     const canvas = document.createElement('canvas');
     const scale = Math.min(1, 256 / Math.max(image.naturalWidth, image.naturalHeight));
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
     const context = canvas.getContext('2d', {willReadFrequently: true});
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return readReferenceSilhouette(context.getImageData(0, 0, canvas.width, canvas.height));
+    return context.getImageData(0, 0, canvas.width, canvas.height);
 }
 
-async function loadProjectionPreview(url, isCurrent) {
+function referenceSilhouetteFor(image) {
+    return readReferenceSilhouette(referencePixels(image));
+}
+
+async function frontReferencePixels(references, isCurrent) {
+    for (const id of ['prepared', 'input']) {
+        const reference = references.find(item => item.id === id);
+        if (!reference || !isCurrent()) continue;
+        try {
+            const pixels = referencePixels(await loadImage(reference.url));
+            if (projectionImageContent(pixels).cutout) return pixels;
+        } catch {
+            // A missing cutout should not prevent opening the model preview.
+        }
+    }
+    return null;
+}
+
+async function loadProjectionPreview(url, isCurrent, storedFrontYaw, references = []) {
     let gltf, renderer, matchTarget, matchPixels, topDownPixels, keepPreview = false;
     try {
         gltf = await new GLTFLoader().loadAsync(url);
@@ -113,6 +133,17 @@ async function loadProjectionPreview(url, isCurrent) {
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         const orthographic = new THREE.OrthographicCamera();
         const perspective = new THREE.PerspectiveCamera();
+        let frontYaw = 0;
+        if ([0, 90, 180, -90].includes(storedFrontYaw)) {
+            frontYaw = storedFrontYaw;
+        } else {
+            const pixels = await frontReferencePixels(references, isCurrent);
+            if (!isCurrent()) return null;
+            if (pixels) {
+                const pose = defaultCamera();
+                frontYaw = inferFrontYaw(pixels, yaw => sample({ ...pose, yaw })) ?? 0;
+            }
+        }
         keepPreview = true;
         return { render, sample, dispose };
 
@@ -141,7 +172,8 @@ async function loadProjectionPreview(url, isCurrent) {
             return { data: topDownPixels, width: MATCH_RENDER_SIZE, height: MATCH_RENDER_SIZE };
         }
 
-        function render(pose) {
+        function render(relativePose) {
+            const pose = projectionWorldPose(relativePose, frontYaw);
             const yaw = THREE.MathUtils.degToRad(pose.yaw);
             const pitch = THREE.MathUtils.degToRad(pose.pitch);
             const roll = THREE.MathUtils.degToRad(pose.roll);
@@ -371,7 +403,7 @@ export function createTextureProjection({ api, startJob }) {
         sourceRect = [...contentBounds];
         sourcePolygon = null;
         draft = [];
-        shape = 'ellipse';
+        shape = contentShape;
         changed();
     });
     const toolbar = el('div', 'tp-toolbar tool-pill');
@@ -744,7 +776,8 @@ export function createTextureProjection({ api, startJob }) {
         board = null,
         preview = null,
         cameraRecipe = null,
-        contentBounds = [0, 0, 1, 1];
+        contentBounds = [0, 0, 1, 1],
+        contentShape = 'ellipse';
     let cameraPose = defaultCamera(),
         cameraRequest = 0,
         cameraFit = false;
@@ -835,8 +868,8 @@ export function createTextureProjection({ api, startJob }) {
             if (match.reason === 'time-limit') throw new Error('The model took too long to match. Try again or use Align references.');
             if (match.reason === 'low-overlap') throw new Error('No view matches this image closely. Use Align references to place it.');
             const fitted = preview.render(match.pose);
-            const source = alphaBounds(image, 384);
-            const target = alphaBounds(fitted.image, 384);
+            const source = imageContent(image, 384).bounds;
+            const target = imageContent(fitted.image, 384).bounds;
             if (!validRect(source) || !validRect(target)) throw new Error('The saved image or model view was empty.');
             drawGenerationSnapshot(fitted.image, 'Fitted model view');
             generationReferenceRecipe = {
@@ -927,6 +960,7 @@ export function createTextureProjection({ api, startJob }) {
         return {
             alignment: snapshot(),
             contentBounds,
+            contentShape,
             history,
             draft,
             selectedReference,
@@ -952,15 +986,11 @@ export function createTextureProjection({ api, startJob }) {
         resetView(activeViewIndex === 1 && board?.views?.includes('back') ? 'back' : 'front');
         if (saved) {
             restoreSnapshot(saved.alignment);
-            ({ contentBounds, history, draft, selectedReference, uploadUrl } = saved);
+            ({ contentBounds, contentShape, history, draft, selectedReference, uploadUrl } = saved);
             reference.value = saved.referenceChoice;
             uploadName.textContent = saved.uploadedName;
             sides.source.image = saved.sourceImage;
             sides.source.error = saved.sourceError;
-            if (saved.sourceImage) {
-                const { naturalWidth, naturalHeight } = saved.sourceImage;
-                sides.source.canvas.height = Math.round(1024 * naturalHeight / naturalWidth);
-            }
             [overlay.checked, overlayOpacity.value, opacity.value, feather.value] = saved.sourceControls;
             lockProportions.checked = saved.lockProportions;
             linkPreviewZoom.checked = saved.linkPreviewZoom;
@@ -1133,6 +1163,7 @@ export function createTextureProjection({ api, startJob }) {
             setAutoAlignStatus();
             ui.notice.textContent = '';
         }
+        const fitUntouched = gesture?.kind !== 'orbit' && automaticPlacement();
         if (save) remember();
         if (useGuides.checked || sides.target.points.some(Boolean)) {
             const transform = activeTransform();
@@ -1146,7 +1177,7 @@ export function createTextureProjection({ api, startJob }) {
             activePair = 0;
         }
         cameraPose = next;
-        queueCamera(fit);
+        queueCamera(fit || fitUntouched);
     }
     function rotateCamera(yaw, pitch, start = cameraPose, save = true) {
         if (!yaw && !pitch) return;
@@ -1238,21 +1269,16 @@ export function createTextureProjection({ api, startJob }) {
     }
     function initialisePlacement() {
         if (!sides.source.image || !sides.target.image) return;
-        const b = contentBounds,
-            t = alphaBounds(sides.target.image, 384),
-            aspect = sides.source.image.naturalWidth / sides.source.image.naturalHeight;
-        const scale = Math.min((t[2] - t[0]) / ((b[2] - b[0]) * aspect), (t[3] - t[1]) / (b[3] - b[1]));
-        placement = [
-            scale * aspect,
-            0,
-            (t[0] + t[2]) / 2 - (scale * aspect * (b[0] + b[2])) / 2,
-            0,
-            scale,
-            (t[1] + t[3]) / 2 - (scale * (b[1] + b[3])) / 2,
-        ];
+        const image = sides.source.image;
+        placement = fitOverlayToSilhouette(contentBounds, imageContent(sides.target.image, 384).bounds,
+            image.naturalWidth / image.naturalHeight);
         initialPlacement = [...placement];
     }
-    function alphaBounds(image, size = 1024) {
+    function automaticPlacement() {
+        return !useGuides.checked && !sides.target.points.some(Boolean)
+            && placement.every((value, index) => value === initialPlacement[index]);
+    }
+    function imageContent(image, size = 1024) {
         const width = image.naturalWidth || image.width;
         const height = image.naturalHeight || image.height;
         const canvas = document.createElement('canvas'),
@@ -1262,28 +1288,9 @@ export function createTextureProjection({ api, startJob }) {
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
         try {
-            const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-            let x0 = canvas.width,
-                y0 = canvas.height,
-                x1 = 0,
-                y1 = 0,
-                transparent = false;
-            for (let y = 0; y < canvas.height; y++)
-                for (let x = 0; x < canvas.width; x++) {
-                    const alpha = pixels[(y * canvas.width + x) * 4 + 3];
-                    if (alpha < 250) transparent = true;
-                    if (alpha > 16) {
-                        x0 = Math.min(x0, x);
-                        y0 = Math.min(y0, y);
-                        x1 = Math.max(x1, x + 1);
-                        y1 = Math.max(y1, y + 1);
-                    }
-                }
-            return transparent && x1 > x0 && y1 > y0
-                ? [x0 / canvas.width, y0 / canvas.height, x1 / canvas.width, y1 / canvas.height]
-                : [0, 0, 1, 1];
+            return projectionImageContent(ctx.getImageData(0, 0, canvas.width, canvas.height));
         } catch {
-            return [0, 0, 1, 1];
+            return {cutout: false, bounds: [0, 0, 1, 1]};
         } finally {
             canvas.width = canvas.height = 1;
         }
@@ -1580,7 +1587,15 @@ export function createTextureProjection({ api, startJob }) {
             (side.viewport.scrollTop + side.viewport.clientHeight / 2) / oldHeight,
         ];
         const aspect = side.image?.naturalWidth ? side.image.naturalWidth / side.image.naturalHeight : 1;
-        side.canvas.style.width = `${Math.min(side.viewport.clientWidth, side.viewport.clientHeight * aspect) * Number(side.zoom.value)}px`;
+        const cssWidth = Math.min(side.viewport.clientWidth, side.viewport.clientHeight * aspect) * Number(side.zoom.value);
+        side.canvas.style.width = `${cssWidth}px`;
+        if (key === 'source' && side.image && cssWidth > 0) {
+            const {naturalWidth, naturalHeight} = side.image;
+            const scale = Math.min(1, cssWidth * window.devicePixelRatio / naturalWidth, 8192 / Math.max(naturalWidth, naturalHeight));
+            const width = Math.max(1, Math.round(naturalWidth * scale)), height = Math.max(1, Math.round(naturalHeight * scale));
+            if (side.canvas.width !== width) side.canvas.width = width;
+            if (side.canvas.height !== height) side.canvas.height = height;
+        }
         side.zoomValue.textContent = `${Math.round(Number(side.zoom.value) * 100)}%`;
         side.viewport.scrollLeft = center[0] * side.canvas.clientWidth - side.viewport.clientWidth / 2;
         side.viewport.scrollTop = center[1] * side.canvas.clientHeight - side.viewport.clientHeight / 2;
@@ -1748,6 +1763,7 @@ export function createTextureProjection({ api, startJob }) {
         gesture = null;
         if (sides[key].canvas.hasPointerCapture(event.pointerId))
             sides[key].canvas.releasePointerCapture(event.pointerId);
+        if (current.kind === 'orbit' && current.moved && automaticPlacement()) queueCamera(true);
         if (current.kind === 'lasso') closePolygon(true);
         if (
             current.kind === 'guide' &&
@@ -1831,8 +1847,9 @@ export function createTextureProjection({ api, startJob }) {
             if (version !== imageVersion || !ui.element.open) return;
             sides.source.image = image;
             sides.source.loading = false;
-            sides.source.canvas.height = Math.round((1024 * image.naturalHeight) / image.naturalWidth);
-            contentBounds = alphaBounds(image);
+            const content = imageContent(image);
+            contentBounds = content.bounds;
+            contentShape = content.cutout ? 'rectangle' : 'ellipse';
             sourceRect = [...contentBounds];
             sourcePolygon = null;
             draft = [];
@@ -1842,7 +1859,7 @@ export function createTextureProjection({ api, startJob }) {
             sides.target.points = [];
             useGuides.checked = false;
             mode = 'selection';
-            shape = 'ellipse';
+            shape = contentShape;
             selectedReference = selection;
             initialisePlacement();
             sides.source.zoom.value = linkPreviewZoom.checked ? sides.target.zoom.value : 1;
@@ -2020,6 +2037,7 @@ export function createTextureProjection({ api, startJob }) {
         feather.value = 0.06;
         sourceRect = [0, 0, 1, 1];
         contentBounds = [...sourceRect];
+        contentShape = 'ellipse';
         sourcePolygon = null;
         placement = [1, 0, 0, 0, 1, 0];
         initialPlacement = [...placement];
@@ -2137,7 +2155,7 @@ export function createTextureProjection({ api, startJob }) {
                 }
                 const loaded = await loadProjectionPreview(
                     `/api/jobs/${job.id}/files/model.glb?v=${encodeURIComponent(job.result?.revision || job.id)}`,
-                    () => version === opening && ui.element.open,
+                    () => version === opening && ui.element.open, job.collection_preview?.front_yaw, board.references,
                 );
                 if (!loaded) return;
                 preview = loaded;

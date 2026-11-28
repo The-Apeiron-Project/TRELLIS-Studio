@@ -155,15 +155,40 @@ omitting `landmarks` preserves the previous rig workflow. Check the
 twist joints. Set `articulated_fingers: true` only on meshes with separate digits.
 The result reports the profile, joint count and twist mapping.
 
+**Edit rig** is available on Desktop and Server for completed, compatible
+humanoid GLBs. `GET /models/{id}/rig-refinement` reports `available`, the source
+`revision` and editable joints with their positions and movement limits. A
+position is `[x, y, z]` in glTF model-space metres, with Y up. `preview` gives
+semantic joint IDs for the elbow deformation check. `derived_joints` identifies
+forearm twist joints that follow the adjusted elbow and wrist.
+
+Send `revision` and `joints` to `POST /models/{id}/rig-refinement`. Each edited
+joint contains its `id` and new absolute `position`. Poll `status_url` for the
+linked rig copy. The job recalculates the skin binding and rebases any affected
+translation tracks. The mesh, skin weights, existing clips and source model
+are retained. Review the copied clips after changing a pivot. A stale revision
+returns HTTP 409. Server accounts use disk quota for the copy and spend zero
+generation credits. Use Export to build a Blender package from the refined GLB.
+
 **Creature** predicts an editable skeleton from an unskinned mesh. Send
 `{"mode":"creature"}` to `POST /models/{id}/rig` and poll the new job until
 `state: "done"` and `rig_phase: "draft"`. Read
 `GET /models/{draftId}/rig-preview` for the revision and bones. Each bone has a
 name, parent or `null`, and head and tail coordinates in the source glTF Y-up
-frame. Submit the revision, edited bones and a motion choice to
+frame. `creature_family` reports the detected family, supporting chains and
+forward axis when the available evidence agrees. Submit the revision, edited
+bones and a motion choice to
 `POST /models/{draftId}/rig-complete`. The available choices are `test`,
-`quadruped`, `serpentine`, `winged` and `none`. Completion skins the same
-draft and keeps its ID. The original model remains available as a linked source.
+`quadruped_walk`, `quadruped_trot`, `bird_flight`, `quadruped`, `serpentine`,
+`winged` and `none`. Walk, trot and bird flight are fitted after skinning.
+The completed rig remains available and reports a warning if the selected
+motion is incompatible with the final skin. Completion skins the
+same draft and keeps its ID. The original model remains available as a linked source.
+
+`GET /creature-presets` lists the shared creature reference cards. It includes
+the preset ID, family, clip name and an animated GLB preview URL. Previews are
+fixed catalogue assets. For an individual model, check its motion capabilities
+before selecting a preset.
 
 On a completed skinned GLB, `GET /models/{id}/creature-motions` returns the
 available procedural motions, defaults and current GLB revision. Send this
@@ -172,6 +197,16 @@ can set name, duration, amplitude and cycle count. Jellyfish swim also accepts
 `phase_lag` in seconds and `travel_m` in metres. Poll the returned
 `status_url`. The operation appends a clip to the same model and uses its
 existing skin and skeleton.
+
+`quadruped_walk` fits a forward-travelling walk to four separate paws.
+`quadruped_trot` alternates diagonal pairs and defaults to four cycles in four
+seconds. Both verify skinned contacts on flat ground. The result reports root
+travel and a `contact_report` with the measured errors in metres. Trot also
+reports its diagonal pairs and any verified suspension. `quadruped` selects the
+historical geometric preview. `bird_flight` animates recognized articulated
+wing chains in an in-place flight loop and defaults to four wingbeats in three
+seconds. The clip is written to the GLB. When a Blender companion already
+exists, animation updates refresh it. Blender export also carries the clip.
 
 Generation, LOD, game preparation, print preparation and rigging create linked
 versions as described in the reference. Metadata, standard animation updates and
@@ -185,18 +220,18 @@ with `overrides.parent_id` set to the original ID. This schedules a new computat
 
 ## Reusable generated animations
 
-**My animations** stores generated humanoid body motions independently of any
-character. It is separate from the standard catalogue returned by `/animations`.
+**My animations** stores generated humanoid and creature motions. It is separate
+from the standard catalogue returned by `/animations`.
 Saved motions persist across restarts and remain available when another model is
 selected. On Server, the library, its status and downloadable files belong to the
 authenticated account's private workspace; another account cannot access them by
 knowing an animation ID. These files count toward the owner's disk quota.
 
 Read `GET /my-animations` first. Its `GeneratedAnimationLibrary` response contains
-`animations`, `engine` and the duration limits `min_duration`, `max_duration`,
-`step`. The engine fields are `ready`, `label`, `backend`, `experimental` and
-`message`. Generation requires an administrator-configured optional local CPU
-runtime. An unconfigured installation returns HTTP 503 for a generation request;
+`animations`, `engines.kimodo`, `engines.unimate` and the duration limits
+`min_duration`, `max_duration`, `step` for Kimodo. The legacy `engine` field
+continues to describe Kimodo. Each runtime reports `ready`, `label`, `backend`,
+`experimental` and `message`. An unconfigured engine returns HTTP 503 for a generation request;
 listing and applying already completed motions remain available. Readiness reports
 the configuration, not a guarantee that a subsequent calculation will succeed.
 
@@ -204,10 +239,16 @@ Send `POST /my-animations` with a `GeneratedAnimationCreate` object:
 
 | Field | Meaning |
 | --- | --- |
-| `prompt` | Required movement description, 3–1000 characters. Use English for the current engine. Whitespace is normalized. |
+| `prompt` | Required movement description, 3–1000 characters. Whitespace is normalized. |
 | `name` | Optional display name, 1–80 characters. If omitted, a name is derived from the prompt. |
-| `duration` | Requested seconds, 2–10 in 0.5-second steps; default `5`. |
+| `engine` | `kimodo` (default) or `unimate`. |
+| `source_model_id` | Required for UniMate. An existing rigged model in the current workspace. |
+| `duration` | Kimodo supports 2–10 seconds in half-second steps and defaults to 5. UniMate uses 2 seconds. |
 | `seed` | Integer from `0` to `2147483647`; default `42`. |
+
+For UniMate, `GET /models/{id}/my-animations/options` reports the selected rig’s
+eligibility (`ready`, `reason`, `family`, `rig_bound`). Generation takes a
+private snapshot of the selected rig and saves the result in the library.
 
 Unknown fields are rejected. HTTP 202 returns `GeneratedAnimationAccepted` with
 `id`, `state` and `status_url`. Poll that URL, or `GET /my-animations/{id}`, until
@@ -218,9 +259,10 @@ currently permits up to 500 entries and eight queued/running generations.
 
 A `GeneratedAnimationItem` includes `id`, `name`, `prompt`, `duration`, `seed`,
 `fps`, `frames`, `created`, `clip_name`, `provenance`, `state`, `stage`, `progress`,
+an `engine`, a `family`, a `rig_bound` flag, optional `source_model_id`, and
 optional `error`, `preview_root`, `preview_url` and `files`. Motions use 30 fps.
-Completed entries expose a real animated `preview.glb`, canonical `motion.npz`
-and `skeleton.json` through the `files` URLs. The preview clip name is
+Completed entries expose an animated `preview.glb` through the `files` URLs.
+Kimodo entries also expose canonical `motion.npz` and `skeleton.json`. The preview clip name is
 `clip_name`. Downloads require the same authentication as the library and are
 available only after completion. Filesystem paths and runtime configuration are
 not exposed by these routes.
@@ -230,6 +272,11 @@ The response is `{"ok":true}`; poll the item again to confirm its state. Cancell
 an already terminal item leaves it unchanged, including completed saved motions.
 To generate a different attempt, submit a new creation request and retain its new
 ID. Do not blindly repeat a timed-out POST: inspect the personal library first.
+
+Use `DELETE /my-animations/{id}` to remove a completed, failed or cancelled
+personal animation from its owner's library. The response is `{"ok":true}`.
+A generation or application still in progress returns HTTP 409. Clips
+already embedded in models remain available on those models.
 
 On **Server**, a new motion generation reserves **one generation credit** for a
 non-administrator account. It is spent once on successful completion; failure or
@@ -253,9 +300,11 @@ To reuse a completed motion, send `POST /models/{model_id}/my-animations` with a
 travel. It is **not a copy-versus-update option**: both values append to the
 selected model and keep its ID and collection card. Geometry, materials, skinning
 and existing clips are retained, and the saved motion is reused without new
-inference. The target must have a compatible humanoid rig. An unfinished motion,
-unrigged target or duplicate clip returns HTTP 409; incompatible rigs can also
-fail during the queued transfer. Failed or cancelled transfers preserve the
+inference. Kimodo clips use humanoid retargeting. UniMate clips can be applied
+to the same rest skeleton, as identified by joint names, hierarchy and
+transforms. An incompatible UniMate rig returns
+HTTP 422. An unfinished motion or duplicate clip returns HTTP 409. Failed or
+cancelled transfers preserve the
 previous model. Temporary transaction backups are removed after a successful
 commit; this does not automatically create a persistent history checkpoint.
 

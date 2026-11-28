@@ -11,7 +11,8 @@
 <link rel="stylesheet" href="/web/release-notification.css?v=1">
 <script type="importmap">{"imports":{"three":"/vendor/build/three.module.js","three/addons/":"/vendor/examples/jsm/"}}</script>
 <script type="module" src="/web/release-notification.js?v=1"></script>
-<link rel="stylesheet" href="/web/animation-studio.css?v=creature-motions"><link rel="stylesheet" href="/web/details.css?v=studio-visual-refresh"><link rel="stylesheet" href="/web/studio-tools.css?v=3.9.0"><link rel="stylesheet" href="/web/lighting.css?v=studio-timing"><link rel="stylesheet" href="/web/workbench.css?v=board-retexture"><link rel="stylesheet" href="/web/face-refine.css?v=face-refine"><link rel="stylesheet" href="/web/personal-animation.css?v=3.4.0"><link rel="stylesheet" href="/web/texture-projection.css?v=3.9.0">
+<link rel="stylesheet" href="/web/rig-refinement.css?v=3">
+<link rel="stylesheet" href="/web/animation-studio.css?v=creature-presets"><link rel="stylesheet" href="/web/details.css?v=studio-visual-refresh"><link rel="stylesheet" href="/web/studio-tools.css?v=3.9.0"><link rel="stylesheet" href="/web/lighting.css?v=studio-timing"><link rel="stylesheet" href="/web/workbench.css?v=board-retexture"><link rel="stylesheet" href="/web/face-refine.css?v=face-refine"><link rel="stylesheet" href="/web/personal-animation.css?v=creature-presets"><link rel="stylesheet" href="/web/texture-projection.css?v=3.9.0">
 <link rel="stylesheet" href="/web/studio-panels.css?v=studio-timing">
 <link rel="stylesheet" href="/web/studio-shell.css?v=studio-visual-refresh">
 </head><body>
@@ -191,8 +192,41 @@
 </form>
 <form id="terrainForm" hidden><p class="hint">Procedural terrain, independent of the image-to-3D engine.</p><label class="field">Name<input id="terrainName" value="Terrain-Blackwater" maxlength="50" required></label><label class="field">Terrain<select id="terrainStyle"><option value="hills">Hills</option><option value="mountains">Rocky terrain</option><option value="basin">Basin</option><option value="plateau">Plateaus</option></select></label><div class="two-fields"><label class="field">Side length<select id="terrainSize"><option value="64">64 m</option><option value="128">128 m</option><option value="256" selected>256 m</option><option value="512">512 m</option><option value="1024">1 024 m</option></select></label><label class="field">Maximum elevation<input id="terrainHeight" type="number" min="1" max="250" value="32"></label></div><label class="field">Palette<select id="terrainPalette"><option value="blackwater">Blackwater</option><option value="dry">Dry ground</option><option value="ash">Ash</option></select></label><label class="field">Detail <output id="roughnessValue">55 %</output><input id="roughness" type="range" min=".1" max=".9" step=".05" value=".55"></label><label class="field">Flat area <output id="flatValue">15 %</output><input id="flatZone" type="range" min="0" max=".4" step=".05" value=".15"></label><div class="two-fields"><label class="field">Heightmap<select id="terrainResolution"><option>129</option><option selected>257</option><option>513</option></select></label><label class="field">Seed<input id="terrainSeed" type="number" min="0" max="2147483647" value="42"></label></div><p class="hint">No caves, overhangs or roads are generated. Materials remain editable.</p><button id="createTerrain" class="primary generate-button">Create terrain <span>↗</span></button></form>
 <section id="rigPanel" hidden>
-<div class="animation-tabs" role="tablist" aria-label="Animation libraries"><button id="animationTabLibrary" type="button" role="tab" aria-selected="true" class="active">Standard</button><button id="animationTabPersonal" type="button" role="tab" aria-selected="false">My animations <b id="personalAnimationCount">0</b></button><button id="animationTabCreature" type="button" role="tab" aria-selected="false" aria-controls="creatureMotionPanel" hidden>Creature</button><button id="animationTabAdded" type="button" role="tab" aria-selected="false">Added <b id="animationAddedCount">0</b></button></div>
-<div class="animation-target"><strong id="animationModel">Choose a model</strong><p id="animationRigState"></p><p id="animateSourceHint" hidden>Open the original unrigged model to try another rig.</p><button id="createRig" class="secondary" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#skeleton"/></svg>Add rig</button></div>
+ <div class="animation-tracks" role="group" aria-label="Animation tracks">
+  <button id="animationTrackHumanoid" type="button" aria-pressed="true">Humanoids</button>
+  <button id="animationTrackCreature" type="button" aria-pressed="false">Creatures</button>
+ </div>
+ <div class="animation-target"><strong id="animationModel">Choose a model</strong><p id="animationRigState" role="status"></p><p id="creatureRigActionHint" hidden>Open Creatures to choose a preset.</p><p id="animateSourceHint" hidden>Open the original unrigged model to try another rig.</p><button id="createRig" class="secondary" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#skeleton"/></svg>Add rig</button><button id="editRig" class="secondary" type="button" aria-controls="rigRefinement" hidden><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#skeleton"/></svg>Edit rig</button></div>
+ <div class="animation-tabs" role="tablist" aria-label="Animation libraries"><button id="animationTabLibrary" type="button" role="tab" aria-selected="true" class="active">Standard</button><button id="animationTabCreature" type="button" role="tab" aria-selected="false" aria-controls="creatureMotionPanel" hidden>Presets</button><button id="animationTabPersonal" type="button" role="tab" aria-selected="false">My animations <b id="personalAnimationCount">0</b></button><button id="animationTabAdded" type="button" role="tab" aria-selected="false">Added <b id="animationAddedCount">0</b></button></div>
+ <section id="rigRefinement" class="rig-refinement" aria-labelledby="rigRefinementTitle" hidden>
+  <header class="rig-refinement-header">
+   <h2 id="rigRefinementTitle" tabindex="-1">Edit rig</h2>
+   <button id="rigRefinementClose" class="quiet" type="button">Close</button>
+  </header>
+  <p id="rigRefinementStatus" class="hint" role="status"></p>
+  <button id="rigRefinementReload" class="secondary" type="button" hidden>Reload rig</button>
+  <form id="rigRefinementForm" hidden>
+   <label class="field">Joint<select id="rigRefinementJoint"></select></label>
+   <fieldset id="rigRefinementPosition" class="rig-refinement-position" aria-describedby="rigRefinementLimit">
+    <legend>Rest position (m)</legend>
+    <label>X<input id="rigRefineX" type="number" step="0.001" inputmode="decimal" required></label>
+    <label>Y<input id="rigRefineY" type="number" step="0.001" inputmode="decimal" required></label>
+    <label>Z<input id="rigRefineZ" type="number" step="0.001" inputmode="decimal" required></label>
+   </fieldset>
+   <p id="rigRefinementLimit" class="hint"></p>
+   <div class="rig-refinement-actions"><button id="rigRefinementReset" class="quiet" type="button">Reset joint</button><button id="rigRefinementResetAll" class="quiet" type="button">Reset all</button></div>
+   <section class="rig-refinement-check" aria-labelledby="rigRefinementCheckTitle">
+    <h3 id="rigRefinementCheckTitle">Deformation check</h3>
+    <div class="rig-refinement-compare" role="group" aria-label="Compare rig positions">
+     <button id="rigRefinementOriginal" class="secondary" type="button" aria-pressed="false">Original</button>
+     <button id="rigRefinementAdjusted" class="secondary" type="button" aria-pressed="true">Adjusted</button>
+    </div>
+    <label id="rigRefinementBendField" class="field" for="rigRefinementBend"><span><span id="rigRefinementBendLabel">Elbow bend</span><output id="rigRefinementBendValue" for="rigRefinementBend">0°</output></span><input id="rigRefinementBend" type="range" min="0" max="110" step="5" value="0"></label>
+   </section>
+   <p id="rigRefinementClipNote" class="hint"></p>
+   <button id="rigRefinementSave" class="primary" type="submit" disabled><span>Save rig copy</span></button>
+  </form>
+ </section>
 <section id="rigSetup" hidden>
  <label id="rigModeField" class="field" hidden>Rig type<select id="rigMode"><option value="humanoid">Humanoid</option><option value="creature">Creature</option></select></label>
  <div id="rigProfileFields" hidden>
@@ -201,7 +235,7 @@
   <p class="hint" id="rigAdvancedHint" hidden>Advanced adds more detail to the skeleton. Start from an unrigged humanoid with visible hands for articulated fingers.</p>
  </div>
  <p class="hint" id="rigCreatureStep" hidden>Predict a skeleton for an unrigged model, then review its bones and branches before calculating skin weights.</p>
- <span id="rigStepLabel" class="eyebrow">01 / Size &amp; orientation</span><h2>Prepare character rig</h2>
+  <span id="rigStepLabel" class="eyebrow">01 / Size &amp; orientation</span><h2 id="rigSetupTitle">Prepare character rig</h2>
  <div id="rigTransformStep"><p class="hint">Face the character forward, with feet on the ground. Compare its size with the fixed 1.70 m reference.</p><div id="rigRotationControls"></div>
  <label class="field">Target height <span><input id="rigHeight" type="range" min="0.2" max="3" value="1.7" step="0.01"><output id="rigHeightValue">1.70 m</output></span></label>
  <label class="field rig-height-number">Height in metres<input id="rigHeightNumber" type="number" min="0.2" max="3" step="0.01" value="1.7"></label>
@@ -217,6 +251,13 @@
  <p id="creatureRigStatus" class="hint" role="status"></p>
  <button type="button" class="secondary" id="creatureReloadDraft" hidden>Reload saved skeleton</button>
  <form id="creatureRigForm" hidden>
+  <div id="creatureRigFamily" class="creature-family" role="status" hidden><strong></strong><p class="hint"></p></div>
+  <div class="creature-first-motion">
+   <label class="field">First motion<select id="creatureMotion" aria-describedby="creatureMotionHint">
+     <option value="test">Deformation test</option><option value="quadruped">Quadruped stride preview</option><option value="serpentine">Serpentine</option><option value="winged">Winged</option><option value="none">None</option>
+   </select></label>
+   <p id="creatureMotionHint" class="hint">Choose a motion to include with this rig.</p>
+  </div>
   <fieldset id="creatureBoneFields" class="creature-fields">
    <div class="two-fields">
     <label class="field">Bone<select id="creatureBone"></select></label>
@@ -242,12 +283,8 @@
     </div>
    </details>
   </fieldset>
-  <label class="field">Procedural loop<select id="creatureMotion" aria-describedby="creatureMotionHint">
-    <option value="test">Deformation test</option><option value="quadruped">Quadruped</option><option value="serpentine">Serpentine</option><option value="winged">Winged</option><option value="none">None</option>
-  </select></label>
-  <p id="creatureMotionHint" class="hint">Choose a loop to include in the rigged GLB.</p>
-  <div class="creature-rig-actions">
-   <button id="creatureResetDraft" class="quiet" type="button">Reset prediction</button>
+  <div class="creature-rig-actions creature-rig-submit">
+   <button id="creatureResetDraft" class="quiet" type="button" aria-label="Reset prediction">Reset</button>
    <button id="creatureCompleteRig" class="primary" type="submit">Calculate skin weights</button>
   </div>
  </form>
@@ -255,22 +292,23 @@
 <p id="animationNotice" role="status" aria-live="polite"></p>
 <div id="animationLibraryControls">
  <p id="animationRigCompatibility" class="personal-motion-apply-hint" hidden></p>
- <details id="personalAnimationComposer" class="personal-motion-composer" hidden aria-labelledby="personalMotionHeading">
-  <summary class="personal-motion-summary"><span class="personal-motion-symbol"><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#motion"/></svg></span><span class="personal-motion-heading"><span class="eyebrow">TEXT TO MOTION <span class="personal-motion-beta">EXPERIMENTAL</span></span><span id="personalMotionHeading">Generate a motion</span></span><span class="personal-composer-expand" aria-hidden="true">+</span></summary>
-  <p class="personal-motion-intro">Describe a movement. Save it once, then reuse it on your rigged characters.</p>
+  <details id="personalAnimationComposer" class="personal-motion-composer" hidden aria-labelledby="personalMotionHeading">
+  <summary class="personal-motion-summary"><span class="personal-motion-symbol"><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#motion"/></svg></span><span class="personal-motion-heading"><span class="personal-motion-beta">EXPERIMENTAL</span><span id="personalMotionHeading">New motion</span></span><span class="personal-composer-expand" aria-hidden="true">+</span></summary>
+   <label id="personalMotionEngineChoice" class="field personal-motion-engine-choice">Engine<select id="personalMotionEngineSelect"><option value="kimodo">Kimodo</option><option value="unimate">UniMate</option></select></label>
   <div id="personalMotionEngine" class="personal-motion-engine" role="status"><span class="personal-engine-dot"></span><span id="personalMotionEngineLabel">Checking motion engine…</span><button id="personalMotionRetry" class="quiet" type="button" hidden>Retry</button></div>
   <p id="personalMotionEngineDetail" class="personal-motion-engine-detail" hidden></p>
   <form id="personalMotionForm">
-   <label class="field personal-prompt-field" for="personalMotionPrompt"><span>Describe the movement <small id="personalMotionPromptCount">0 / 1000</small></span><textarea id="personalMotionPrompt" rows="4" maxlength="1000" required placeholder="A person walks forward, slows down and comes to a relaxed stop." aria-describedby="personalMotionPromptHelp"></textarea></label>
+   <label class="field personal-prompt-field" for="personalMotionPrompt"><span>Describe the movement <small id="personalMotionPromptCount">0 / 1000</small></span><textarea id="personalMotionPrompt" rows="3" maxlength="1000" required placeholder="A person walks forward, slows down and comes to a relaxed stop." aria-describedby="personalMotionPromptHelp"></textarea></label>
    <p id="personalMotionPromptHelp" class="personal-prompt-help">Use English. Describe one clear full-body action and how it ends.</p>
-   <div class="personal-motion-examples" aria-label="Prompt examples"><span>Try</span><button type="button" data-motion-example="A person walks forward at a relaxed pace, then slows down and stops.">Walk &amp; stop</button><button type="button" data-motion-example="A person reaches forward with their right hand to press a button at chest height, then lowers their arm.">Press a button</button><button type="button" data-motion-example="A person slowly crouches down, pauses briefly, then stands back up.">Crouch &amp; stand</button></div>
-   <label class="duration-control personal-motion-duration" for="personalMotionDuration"><span>Duration <output id="personalMotionDurationValue">5 s</output></span><input id="personalMotionDuration" type="range" min="2" max="10" step="0.5" value="5"><small class="duration-bounds"><span id="personalMotionMinDuration">2 seconds</span><span id="personalMotionMaxDuration">10 seconds</span></small></label>
+    <div id="personalMotionExamples" class="personal-motion-examples" aria-label="Prompt examples"><span>Try</span><button type="button" data-motion-example="A person walks forward at a relaxed pace, then slows down and stops.">Walk &amp; stop</button><button type="button" data-motion-example="A person reaches forward with their right hand to press a button at chest height, then lowers their arm.">Press a button</button><button type="button" data-motion-example="A person slowly crouches down, pauses briefly, then stands back up.">Crouch &amp; stand</button></div>
+    <label id="personalMotionDurationField" class="duration-control personal-motion-duration" for="personalMotionDuration"><span>Duration <output id="personalMotionDurationValue">5 s</output></span><input id="personalMotionDuration" type="range" min="2" max="10" step="0.5" value="5"><small class="duration-bounds"><span id="personalMotionMinDuration">2 seconds</span><span id="personalMotionMaxDuration">10 seconds</span></small></label>
+    <p id="personalMotionFixedDuration" class="personal-motion-fixed-duration" hidden><span>Duration</span><strong>About 2 s</strong></p>
    <details class="personal-motion-advanced"><summary>Advanced settings</summary><div class="two-fields"><label class="field">Animation name<input id="personalMotionName" maxlength="80" placeholder="From your prompt"></label><label class="field">Seed<input id="personalMotionSeed" type="number" min="0" max="2147483647" step="1" placeholder="42"><small>Defaults to 42. Change it for a variation.</small></label></div></details>
    <button id="personalMotionGenerate" type="submit" class="primary has-icon personal-motion-generate" disabled><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#motion"/></svg><span>Generate animation</span><span aria-hidden="true">↗</span></button>
   </form>
  </details>
  <p id="personalMotionNotice" class="personal-motion-notice" role="status" aria-live="polite" hidden></p>
- <div id="personalAnimationLibraryHeading" class="personal-library-heading" hidden><div><h3>Your motion library</h3><p>Saved in your workspace. Ready to reuse.</p></div><button id="personalMotionRefresh" class="quiet" type="button" aria-label="Refresh my animations" title="Refresh my animations"><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#rotate"/></svg></button></div>
+ <div id="personalAnimationLibraryHeading" class="personal-library-heading" hidden><div><h3>Your motion library</h3><p id="personalAnimationLibraryHint">Saved in your workspace. Ready to reuse.</p></div><button id="personalMotionRefresh" class="quiet" type="button" aria-label="Refresh my animations" title="Refresh my animations"><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#rotate"/></svg></button></div>
  <label id="animationDurationControl" class="duration-control"><span>Animation duration <output id="animationDurationValue">3 s</output></span><input id="animationDuration" type="range" min="2" max="5" value="3" step="0.5"><small class="duration-bounds"><span>2 seconds</span><span>5 seconds</span></small></label>
  <input id="animationSearch" class="animation-search" type="search" placeholder="Search animations…" aria-label="Search animations">
  <div class="animation-category"><select id="animationCategory" aria-label="Animation category"><option value="">All categories</option></select><span id="animationAvailableCount"></span></div>
@@ -280,14 +318,23 @@
  </div>
  <p id="animationClipNotice" role="status" aria-live="polite"></p>
  <section id="creatureMotionPanel" class="creature-motion-panel" role="tabpanel" aria-labelledby="animationTabCreature" hidden>
-  <p class="hint">Add a procedural animation to the selected rig.</p>
+  <div class="creature-preset-tools">
+   <select id="creaturePresetFilter" aria-label="Creature type" disabled><option value="">All types</option></select>
+   <button id="creaturePresetOpenSettings" class="quiet" type="button" aria-controls="creatureMotionSettings" hidden>Motion settings</button>
+  </div>
+  <p id="creaturePresetNotice" class="hint" role="status" hidden></p>
+  <p id="creaturePresetGalleryStatus" class="hint" role="status"></p>
+  <button id="creaturePresetGalleryRetry" class="quiet" type="button" hidden>Reload previews</button>
+  <div id="creaturePresetCards" class="creature-preset-cards" aria-label="Creature presets"></div>
+  <div id="creatureMotionSettings" class="creature-motion-settings" hidden>
   <p id="creatureMotionPanelNotice" class="hint" role="status"></p>
   <button id="creatureMotionReload" class="quiet" type="button" hidden>Reload motion options</button>
   <form id="creatureMotionForm" hidden>
    <fieldset id="creatureMotionFields">
-    <label class="field">Motion<select id="creatureMotionKind" aria-describedby="creatureMotionDescription creatureMotionReason"></select></label>
+    <label class="field">Motion preset<select id="creatureMotionKind" aria-describedby="creatureMotionDescription creatureMotionReason creatureMotionGroundHint"></select></label>
     <p id="creatureMotionDescription" class="hint"></p>
     <p id="creatureMotionReason" class="hint creature-motion-reason" hidden></p>
+    <p id="creatureMotionGroundHint" class="hint" hidden>Use the floor grid during playback to check where each paw plants.</p>
     <label class="field">Clip name<input id="creatureMotionName" name="name" maxlength="80" placeholder="Automatic name"></label>
     <div class="two-fields">
      <label class="field">Duration (s)<input name="duration_s" type="number" min="2" max="12" step="any" value="4" required></label>
@@ -304,6 +351,7 @@
     <button id="creatureMotionAdd" class="primary has-icon" type="submit" disabled><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#plus"/></svg><span>Add motion</span></button>
    </fieldset>
   </form>
+  </div>
  </section>
  <div id="animationCards" class="animation-cards"></div>
  <div id="personalAnimationCards" class="animation-cards personal-animation-cards" hidden></div>
@@ -355,9 +403,20 @@
   </form>
 </dialog>
 <dialog id="animationRemoveDialog" aria-labelledby="animationRemoveTitle" aria-describedby="animationRemoveDescription"><form method="dialog"><h2 id="animationRemoveTitle">Remove animation?</h2><p id="animationRemoveDescription">Remove <strong id="animationRemoveName"></strong> from this model?</p><div class="dialog-actions"><button value="cancel" class="secondary" autofocus>Keep clip</button><button value="remove" class="danger has-icon"><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#trash"/></svg>Remove clip</button></div></form></dialog>
+<dialog id="personalMotionDeleteDialog" aria-labelledby="personalMotionDeleteTitle" aria-describedby="personalMotionDeleteDescription">
+ <form method="dialog">
+  <h2 id="personalMotionDeleteTitle">Delete from My animations?</h2>
+  <p id="personalMotionDeleteDescription"><strong id="personalMotionDeleteName"></strong> will be removed from your library. The clip stays on any model where it was already added.</p>
+  <p id="personalMotionDeleteError" role="alert"></p>
+  <div class="dialog-actions">
+   <button id="personalMotionDeleteKeep" type="button" class="secondary" autofocus>Keep card</button>
+   <button id="personalMotionDeleteConfirm" type="submit" class="danger has-icon"><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#trash"/></svg><span>Delete card</span></button>
+  </div>
+ </form>
+</dialog>
 <dialog id="imageDialog"><button class="dialog-close" id="closeImage">Close ×</button><img id="largeImage" alt="Full-size texture or UV layout"></dialog>
 <footer><span>TRELLIS STUDIO</span><span>Reference → generation → review → Blender</span><span>UV & PBR · local compute</span></footer>
-<script type="module" src="/web/studio.js?v=hd-ultratex-uv"></script><script type="module" src="/web/validation-en.js?v=3.4.0"></script>
+<script type="module" src="/web/studio.js?v=projection-framing-creature-presets"></script><script type="module" src="/web/validation-en.js?v=3.4.0"></script>
 <div id="refinishDialog" class="refinish-popover" popover="auto" role="dialog" aria-labelledby="refinishTitle">
 <form id="refinishForm">
   <header class="refinish-head">

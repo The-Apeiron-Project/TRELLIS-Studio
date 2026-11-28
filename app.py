@@ -34,6 +34,7 @@ from library_actions import validate_metadata,validate_ids
 from pixal3d_runtime import VIEW_FILES, runtime_status as pixal3d_runtime_status
 from reference_preparation import (BackgroundRemovalError, PREPARED_VIEWS, parse_reference_edits,
                                    prepare_references, premultiplied_rgb)
+from rig_refinement_api import KIND as RIG_REFINEMENT
 from wtivo_runtime import wtivo_capability
 from hi3d_runtime import hi3d_status
 
@@ -91,8 +92,8 @@ def stop_worker():
     if PROCESS is None or PROCESS.poll() is not None: return
     import psutil
     if ACTIVE and 'STUDIO' in globals():
-        from generated_animation_runtime import stop_runtime
-        stop_runtime(ROOT, STUDIO.job_folder(ACTIVE))
+        from generated_animation_runtime import stop_generation_runtime
+        stop_generation_runtime(ROOT, STUDIO.job_folder(ACTIVE))
     if ACTIVE and (OUTPUT/ACTIVE/'rig-work'/'runtime.pid').is_file():
         try: operation=json.loads((OUTPUT/ACTIVE/'status.json').read_text(encoding='utf-8')).get('operation')
         except (OSError,ValueError):operation=None
@@ -161,7 +162,7 @@ def job_path(identifier):
     return folder
 
 PREPARED_OUTPUT_KINDS = ('unirig', 'animation_copy', 'texture_projection', 'baked_game_copy',
-                         'multiview_texture_refinement', 'face_refinement')
+                         'multiview_texture_refinement', 'face_refinement', RIG_REFINEMENT)
 
 
 def prepared_output_ready(settings, status):
@@ -343,7 +344,7 @@ def status():
                 texture_methods=dict(trellis=dict(available=True, reason=''),
                                      multiview=multiview_texture_capability(), ultratex=ultratex_texture_capability()),
                 edition='server' if WORKSPACE_CONFIG else 'desktop',
-                features=['library','metadata','trash','blender_export','uv_preview','resolution_choice','advanced_controls','generation_profiles','model_import','unirig','rig_landmarks','rig_profiles','creature_rig','creature_motions','print_copy','asset_taxonomy','comparison','diagnostics','target_exports','batch_actions','generation_queue','collections','version_history','lods','game_preparation','motion_tools','animation_batch','animation_clip_removal','generated_animations','presentation','library_turntable','collection_transfer','rest_api_v1','mcp','refinish','repair_surface','hd_reconstruction','hd_master_finishing','pixal3d_multiview','pixal3d_face_projection','texture_projection','multiview_texture_refinement','baked_game_copy','face_refinement'], rig_profiles=['advanced'], texture_sizes=textures,supported_resolutions=resolutions)
+                features=['library','metadata','trash','blender_export','uv_preview','resolution_choice','advanced_controls','generation_profiles','model_import','unirig','rig_landmarks','rig_profiles',RIG_REFINEMENT,'creature_rig','creature_motions','print_copy','asset_taxonomy','comparison','diagnostics','target_exports','batch_actions','generation_queue','collections','version_history','lods','game_preparation','motion_tools','animation_batch','animation_clip_removal','generated_animations','presentation','library_turntable','collection_transfer','rest_api_v1','mcp','refinish','repair_surface','hd_reconstruction','hd_master_finishing','pixal3d_multiview','pixal3d_face_projection','texture_projection','multiview_texture_refinement','baked_game_copy','face_refinement'], rig_profiles=['advanced'], texture_sizes=textures,supported_resolutions=resolutions)
 
 @app.get('/api/components')
 def components():
@@ -660,8 +661,11 @@ def stage_animation_operation(source, record, request, revision, generated=False
         if generated:
             settings['generated_animation_action'] = 'apply'
         write_json(staged/'settings.json', settings)
-        write_json(staged/'operation.json', dict(model_id=source.name, revision=revision,
-                                                name=record['metadata'].get('display_name') or record['settings']['name']))
+        operation=dict(model_id=source.name, revision=revision,
+                       name=record['metadata'].get('display_name') or record['settings']['name'])
+        if generated:
+            operation['generated_animation_id']=request['animation_id']
+        write_json(staged/'operation.json', operation)
         request_file = 'generated-animation-request.json' if generated else 'animation-request.json'
         write_json(staged/request_file, dict(request, linked=True, defer_publish=True))
         write_json(staged/'status.json', dict(state='queued', stage='Waiting to update animations', progress=0,
@@ -766,13 +770,20 @@ def creature_motion_target(identifier):
 @app.get('/api/jobs/{identifier}/creature-motions')
 def creature_motion_options(identifier: str):
     from creature_motion_edit import creature_motion_capabilities
+    from creature_rig import GLB_CREATURE_MOTIONS
 
-    _, _, model = creature_motion_target(identifier)
+    folder, _, model = creature_motion_target(identifier)
     revision = str(model.stat().st_mtime_ns)
     capabilities = creature_motion_capabilities(model)
     if str(model.stat().st_mtime_ns) != revision:
         raise HTTPException(409, 'The model changed. Refresh its motion options.')
     blender_ready = bool(find_blender())
+    if not blender_ready and not (folder / 'model.blend').is_file():
+        for motion in capabilities.get('motions', []):
+            if motion['id'] not in GLB_CREATURE_MOTIONS and motion.get('available'):
+                motion.update(available=False, reason='Configure Blender to save this motion.')
+        blender_ready = any(motion['id'] in GLB_CREATURE_MOTIONS and motion.get('available')
+                            for motion in capabilities.get('motions', []))
     defaults = {key: value for key, value in capabilities.get('defaults', {}).items() if key != 'name'}
     return {**capabilities, 'revision': revision, 'defaults': defaults,
             'rig_supported': bool(capabilities['available']),
@@ -783,6 +794,7 @@ def creature_motion_options(identifier: str):
 @app.post('/api/jobs/{identifier}/creature-motions', status_code=202)
 async def add_creature_motion(identifier: str, request: Request):
     from creature_motion_edit import validate_creature_motion_recipe
+    from creature_rig import GLB_CREATURE_MOTIONS
 
     try:
         payload = await rig_json(request, 16 * 1024)
@@ -805,9 +817,11 @@ async def add_creature_motion(identifier: str, request: Request):
             raise HTTPException(409, 'The model changed. Refresh its motion options.')
         if not record['media'].get('bones'):
             raise HTTPException(409, 'Add or import a rig before creating a creature motion.')
-        if not find_blender():
+        needs_blender = options['motion'] not in GLB_CREATURE_MOTIONS or (source / 'model.blend').is_file()
+        if needs_blender and not find_blender():
             raise HTTPException(503, 'Configure Blender to save new animations.')
-        recipe = dict(settings=record['settings'], result=record.get('result') or {}, creature_motion=options)
+        recipe = dict(settings=record['settings'], result=record.get('result') or {},
+                      creature_motion=options, needs_blender=needs_blender)
         queued = await queue_animation_update(source, record, recipe, expected)
         operation = queued.get('operation_id')
         return {**queued, 'state': 'queued', 'status_url': (
@@ -1326,10 +1340,13 @@ def rig_preview(identifier: str):
     settings = read_workspace_json(folder / 'settings.json', {})
     if settings.get('creature_phase'):
         from creature_rig import MAX_CREATURE_BONES
+        from creature_rig_detection import detect_creature_draft
+
         preview.update(revision=rig_digest(path), max_bones=MAX_CREATURE_BONES)
         edit = read_workspace_json(folder / 'creature-edit.json', {})
         if edit.get('revision') == preview['revision']:
             preview.update(edited_bones=edit['bones'], motion=edit['motion'])
+        preview['creature_family'] = detect_creature_draft(preview.get('edited_bones', preview.get('bones', [])))
     return preview
 
 @app.get('/api/jobs/{identifier}/rig-preview-model')
@@ -1884,6 +1901,9 @@ async def cancel(identifier: str):
             result=json.loads((folder/'result.json').read_text(encoding='utf-8'))
             write_json(folder/'status.json',dict(state='done',stage='Model preserved',progress=100,result=result,operation_error='Animation update cancelled.'))
         else:
+            if record['settings'].get('source_kind') == RIG_REFINEMENT:
+                from rig_refinement_worker import discard_outputs
+                await asyncio.to_thread(discard_outputs, folder)
             if record['settings'].get('workflow_id') in WORKFLOW_PROFILES:
                 for child in folder.iterdir():
                     if (re.fullmatch(r'\.workflow-result-[a-z0-9_]{8}', child.name)
@@ -2040,6 +2060,10 @@ COLLECTION_PREVIEWS = CollectionPreviews(
 )
 from generated_animation_api import install as install_generated_animations
 install_generated_animations(app,globals())
+from creature_preset_catalogue import install as install_creature_presets
+install_creature_presets(app, ROOT)
+from rig_refinement_api import install as install_rig_refinement
+install_rig_refinement(app, globals())
 from studio_rest import install as install_rest
 install_rest(app,globals())
 

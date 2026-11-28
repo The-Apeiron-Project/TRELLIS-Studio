@@ -69,3 +69,33 @@ def stop_runtime(root,folder):
         subprocess.run(command(root,folder,config,cancel=True),timeout=10,capture_output=True,
                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     except (OSError,ValueError,subprocess.SubprocessError):pass
+
+
+def stop_generation_runtime(root,folder):
+    folder=Path(folder)
+    manifest=folder/'manifest.json'
+    try:
+        engine=json.loads(manifest.read_text(encoding='utf-8')).get('engine') if manifest.is_file() else None
+    except (OSError,ValueError):
+        engine=None
+    if engine=='unimate':
+        from unimate_runtime import stop_runtime as stop_unimate
+        stop_unimate(root,folder)
+    else:
+        stop_runtime(root,folder)
+
+
+def clear_unimate_snapshot(folder):
+    folder=Path(folder).resolve()
+    for name in ('source.glb','source-result.json','candidate.glb','unimate-runtime.json','unimate-process.json'):
+        try:(folder/name).unlink(missing_ok=True)
+        except OSError:
+            print('UniMate temporary snapshot could not be removed.',file=sys.stderr)
+    scratch=folder/'.unimate'
+    try:
+        if scratch.is_symlink():
+            scratch.unlink()
+        elif scratch.is_dir() and scratch.resolve()==scratch:
+            shutil.rmtree(scratch)
+    except OSError:
+        print('UniMate temporary work could not be removed.',file=sys.stderr)

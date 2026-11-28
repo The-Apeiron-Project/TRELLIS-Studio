@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "id": "unimate-v3-150000-cu124",
+  "model": "UniMate v3",
+  "license": "CC BY-NC 4.0",
+  "source_revision": "b78c7807df7cf4231d4e67f8d0ece29c5e11025b",
+  "encoder_revision": "7bcac572ce56db69c1ea7c8af255c5d7c9672fc2",
+  "license_urls": [
+    "https://huggingface.co/Linzhan/UniMate/blob/174fc755ec248d0c98f27759b7a95648e7f05905/LICENSE",
+    "https://huggingface.co/google/flan-t5-base/blob/7bcac572ce56db69c1ea7c8af255c5d7c9672fc2/README.md"
+  ],
+  "hardware": {
+    "compute_capabilities": [
+      "8.6",
+      "8.9"
+    ],
+    "minimum_vram_mib": 6000,
+    "minimum_driver_version": "551.61",
+    "python": "3.11",
+    "cuda": "12.4"
+  },
+  "sources": [
+    {
+      "name": "UniMate",
+      "filename": "UniMate-b78c7807df7cf4231d4e67f8d0ece29c5e11025b.zip",
+      "url": "https://codeload.github.com/Friedrich-M/UniMate/zip/b78c7807df7cf4231d4e67f8d0ece29c5e11025b",
+      "revision": "b78c7807df7cf4231d4e67f8d0ece29c5e11025b",
+      "bytes": 33268885,
+      "sha256": "a67f68d4dd84c36f856d470cb6b45a6303e3b09bc2c0acb67b9e29b50a75d9c8",
+      "kind": "zip",
+      "strip_root": true
+    },
+    {
+      "name": "Motion",
+      "filename": "Motion-ac236251f90e5ca37c444c53ad383fc85de6d833.zip",
+      "url": "https://codeload.github.com/inbar-2344/Motion/zip/ac236251f90e5ca37c444c53ad383fc85de6d833",
+      "revision": "ac236251f90e5ca37c444c53ad383fc85de6d833",
+      "bytes": 31250,
+      "sha256": "a56532f0709d8f562a6af3d14265f47d43bffd65ab3dadf4c482e8196402a87d",
+      "kind": "zip",
+      "strip_root": true
+    },
+    {
+      "name": "CLIP",
+      "filename": "CLIP-d05afc436d78f1c48dc0dbf8e5980a9d471f35f6.zip",
+      "url": "https://codeload.github.com/openai/CLIP/zip/d05afc436d78f1c48dc0dbf8e5980a9d471f35f6",
+      "revision": "d05afc436d78f1c48dc0dbf8e5980a9d471f35f6",
+      "bytes": 4320082,
+      "sha256": "c665a33987c7365078c9988fdae5699026ec75cc4424bc0d59ab2599df22229a",
+      "kind": "zip",
+      "strip_root": true
+    }
+  ],
+  "models": [
+    {
+      "path": "unimate_uniml3d_f60_v3/config.json",
+      "filename": "config.json",
+      "url": "https://huggingface.co/Linzhan/UniMate/resolve/174fc755ec248d0c98f27759b7a95648e7f05905/unimate_uniml3d_f60_v3/config.json",
+      "bytes": 3530,
+      "sha256": "1ffbd379d3667de7d701ed6f3418f1c9d1a66f35d2653776255008c07c051aaa"
+    },
+    {
+      "path": "unimate_uniml3d_f60_v3/dataset_stats.npy",
+      "filename": "dataset_stats.npy",
+      "url": "https://huggingface.co/Linzhan/UniMate/resolve/174fc755ec248d0c98f27759b7a95648e7f05905/unimate_uniml3d_f60_v3/dataset_stats.npy",
+      "bytes": 950,
+      "sha256": "0ff2b9ef3ea9a15b024ab0670e55f659478251501e5596f9011d5bca4cf67773"
+    },
+    {
+      "path": "unimate_uniml3d_f60_v3/checkpoints/checkpoint_step_150000.pt",
+      "filename": "checkpoint_step_150000.pt",
+      "url": "https://huggingface.co/Linzhan/UniMate/resolve/174fc755ec248d0c98f27759b7a95648e7f05905/unimate_uniml3d_f60_v3/checkpoints/checkpoint_step_150000.pt",
+      "bytes": 1185836040,
+      "sha256": "f991ddd87262c251f4681d18297a6163ab4f139daa28c86d5ef0a66771df7bc6"
+    },
+    {
+      "path": "flan-t5-base/config.json",
+      "filename": "config.json",
+      "url": "https://huggingface.co/google/flan-t5-base/resolve/7bcac572ce56db69c1ea7c8af255c5d7c9672fc2/config.json",
+      "bytes": 1404,
+      "sha256": "7c1853dbfa0e4aac093eb109a358b6ab25fe86b7c15185a91322f0ed26f0f940"
+    },
+    {
+      "path": "flan-t5-base/tokenizer_config.json",
+      "filename": "tokenizer_config.json",
+      "url": "https://huggingface.co/google/flan-t5-base/resolve/7bcac572ce56db69c1ea7c8af255c5d7c9672fc2/tokenizer_config.json",
+      "bytes": 2537,
+      "sha256": "4c55124402e4ce48c7125d04b9af152a125eda9e7c80829f8f99f2ec69f3f68d"
+    },
+    {
+      "path": "flan-t5-base/special_tokens_map.json",
+      "filename": "special_tokens_map.json",
+      "url": "https://huggingface.co/google/flan-t5-base/resolve/7bcac572ce56db69c1ea7c8af255c5d7c9672fc2/special_tokens_map.json",
+      "bytes": 2201,
+      "sha256": "5c87151ef0f72a99d1f766a4c418bd2a1f90aaa30a8e22fe5eca9641daebb64f"
+    },
+    {
+      "path": "flan-t5-base/spiece.model",
+      "filename": "spiece.model",
+      "url": "https://huggingface.co/google/flan-t5-base/resolve/7bcac572ce56db69c1ea7c8af255c5d7c9672fc2/spiece.model",
+      "bytes": 791656,
+      "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+    },
+    {
+      "path": "flan-t5-base/tokenizer.json",
+      "filename": "tokenizer.json",
+      "url": "https://huggingface.co/google/flan-t5-base/resolve/7bcac572ce56db69c1ea7c8af255c5d7c9672fc2/tokenizer.json",
+      "bytes": 2424064,
+      "sha256": "fe2ebbbbde2985be723e0ce18217853e4020c5e9d35bd07be2c27ab9d3ead57a"
+    },
+    {
+      "path": "flan-t5-base/model.safetensors",
+      "filename": "model.safetensors",
+      "url": "https://huggingface.co/google/flan-t5-base/resolve/7bcac572ce56db69c1ea7c8af255c5d7c9672fc2/model.safetensors",
+      "bytes": 990345061,
+      "sha256": "1dfb70afdcedceb9f9fae2f9b68e004ad934361fb35b9b2bd50b45ea90790fc8"
+    }
+  ]
+}

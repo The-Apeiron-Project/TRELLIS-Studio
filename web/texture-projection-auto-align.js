@@ -106,6 +106,23 @@ function compare(reference, candidate) {
     return { silhouette, appearance, score };
 }
 
+// Front is the horizontal view that matches the original reference. Ambiguous
+// or opaque references leave the model's existing coordinate convention intact.
+export function inferFrontYaw(referencePixels, sampleYaw) {
+    const reference = referencePixels && describeSilhouette(referencePixels);
+    if (!reference) return null;
+    const candidates = [];
+    for (const yaw of [0, 90, 180, -90]) {
+        const silhouette = describeSilhouette(sampleYaw(yaw));
+        if (silhouette) candidates.push({ yaw, ...compare(reference, silhouette) });
+    }
+    if (candidates.length !== 4) return null;
+    candidates.sort((a, b) => b.score - a.score);
+    const [best, second] = candidates;
+    if (best.silhouette < .63 || best.score - second.score < .022) return null;
+    return best.yaw;
+}
+
 function poseAt(base, changes) {
     const pose = { ...base, ...changes, view: 'custom' };
     pose.yaw = degrees(pose.yaw);
@@ -117,6 +134,12 @@ function poseAt(base, changes) {
         if (pose.pitch === 0) pose.view = ({ '-180': 'back', '-90': 'left', 0: 'front', 90: 'right' })[pose.yaw] || 'custom';
     }
     return pose;
+}
+
+export function projectionWorldPose(pose, frontYaw) {
+    // The bake uses named world axes. Rotated top/bottom views need a custom
+    // basis to carry the matching horizontal orientation into the saved recipe.
+    return frontYaw ? poseAt(pose, { yaw: pose.yaw + frontYaw }) : pose;
 }
 
 function direction(pose) {

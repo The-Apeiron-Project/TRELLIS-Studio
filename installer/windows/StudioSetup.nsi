@@ -111,6 +111,12 @@ Var KimodoCheckbox
 Var AcceptKimodoLicenses
 Var KimodoLicenseCheckbox
 Var KimodoArguments
+Var InstallUniMate
+Var UniMateSupported
+Var UniMateCheckbox
+Var AcceptUniMateLicenses
+Var UniMateLicenseCheckbox
+Var UniMateArguments
 
 !ifdef SETUP_PREVIEW
   !define MUI_WELCOMEPAGE_TITLE "Welcome to the TRELLIS Studio Setup Test"
@@ -126,6 +132,7 @@ Page custom ShowHi3dOptions SaveHi3dOptions
 Page custom ShowMultiviewTextureOptions SaveMultiviewTextureOptions
 Page custom ShowUltraTexOptions SaveUltraTexOptions
 Page custom ShowKimodoOptions SaveKimodoOptions
+Page custom ShowUniMateOptions SaveUniMateOptions
 Page custom ShowShortcutOptions SaveShortcutOptions
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -178,6 +185,15 @@ LangString KimodoNvidiaLicense ${LANG_ENGLISH} "Read the NVIDIA Open Model Licen
 LangString KimodoLlamaLicense ${LANG_ENGLISH} "Read the Meta Llama 3 Community License (text encoder)"
 LangString KimodoAccept ${LANG_ENGLISH} "I have read and accept both model licenses for the optional Kimodo installation."
 LangString KimodoLicenseRequired ${LANG_ENGLISH} "Accept both model licenses to install Kimodo, or clear the optional Kimodo selection."
+LangString UniMateTitle ${LANG_ENGLISH} "Optional UniMate motion generation"
+LangString UniMateSubtitle ${LANG_ENGLISH} "Experimental NVIDIA CUDA engine for Desktop and Server."
+LangString UniMateChoice ${LANG_ENGLISH} "Install UniMate text-to-motion (non-commercial use)"
+LangString UniMateDescription ${LANG_ENGLISH} "Generate short clips from text on supported humanoid and creature rigs. Downloads about 2.18 GB of model weights plus runtime packages."
+LangString UniMateRequirements ${LANG_ENGLISH} "Requires initialized WSL2 Linux x64, NVIDIA CUDA and at least 6,000 MiB of VRAM."
+LangString UniMateModelTerms ${LANG_ENGLISH} "Read the UniMate model terms (CC BY-NC 4.0)"
+LangString UniMateEncoderTerms ${LANG_ENGLISH} "Read the FLAN-T5 encoder terms (Apache 2.0)"
+LangString UniMateAccept ${LANG_ENGLISH} "I accept both model terms, including the non-commercial restriction on UniMate weights."
+LangString UniMateLicenseRequired ${LANG_ENGLISH} "Accept both model terms to install UniMate, or clear the optional UniMate selection."
 
 Function .onInit
   ; A PowerShell 7 parent can pass modules that Windows PowerShell 5.1 cannot load.
@@ -209,6 +225,9 @@ Function .onInit
   StrCpy $AcceptNativeWorkflowLicenses "0"
   StrCpy $InstallKimodo "0"
   StrCpy $AcceptKimodoLicenses "0"
+  StrCpy $InstallUniMate "0"
+  StrCpy $UniMateSupported "0"
+  StrCpy $AcceptUniMateLicenses "0"
   ${IfNot} ${IsNativeAMD64}
     MessageBox MB_ICONSTOP "$(WrongPlatform)" /SD IDOK
     SetErrorLevel 1
@@ -298,6 +317,7 @@ Function RunHardwareProbe
   InitPluginsDir
   File /oname=$PLUGINSDIR\Setup-Preflight.ps1 "${PAYLOAD_ROOT}\installer\windows\Setup-Preflight.ps1"
   File /oname=$PLUGINSDIR\gpu-runtime-profiles.json "${PAYLOAD_ROOT}\installer\gpu-runtime-profiles.json"
+  File /oname=$PLUGINSDIR\unimate-manifest.json "${PAYLOAD_ROOT}\installer\unimate-manifest.json"
   Delete "$PLUGINSDIR\preflight.ini"
   nsExec::ExecToStack /TIMEOUT=30000 '"${SETUP_SYSTEM_DIR}\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\Setup-Preflight.ps1" -Action Probe -InstallRoot "$INSTDIR" -OutputPath "$PLUGINSDIR\preflight.ini"'
   Pop $0
@@ -325,6 +345,8 @@ Function ShowHardware
     ReadINIStr $InstallNativeWorkflows "$PLUGINSDIR\preflight.ini" "Plan" "NativeWorkflows"
     ReadINIStr $NativeWorkflowsDefault "$PLUGINSDIR\preflight.ini" "Plan" "NativeWorkflowsDefault"
     ReadINIStr $AcceptNativeWorkflowLicenses "$PLUGINSDIR\preflight.ini" "Plan" "NativeWorkflowsLicenseAccepted"
+    ReadINIStr $InstallUniMate "$PLUGINSDIR\preflight.ini" "Plan" "UniMate"
+    ReadINIStr $AcceptUniMateLicenses "$PLUGINSDIR\preflight.ini" "Plan" "UniMateLicenseAccepted"
     StrCpy $SkipNativeWorkflows "0"
     ${If} $InstallNativeWorkflows != "1"
       StrCpy $InstallNativeWorkflows "0"
@@ -930,6 +952,78 @@ Function SaveKimodoOptions
   ${EndIf}
 FunctionEnd
 
+Function OpenUniMateModelTerms
+  ExecShell "open" "https://huggingface.co/Linzhan/UniMate/blob/174fc755ec248d0c98f27759b7a95648e7f05905/LICENSE"
+FunctionEnd
+
+Function OpenUniMateEncoderTerms
+  ExecShell "open" "https://huggingface.co/google/flan-t5-base/blob/7bcac572ce56db69c1ea7c8af255c5d7c9672fc2/README.md"
+FunctionEnd
+
+Function UniMateChoiceChanged
+  ${NSD_GetState} $UniMateCheckbox $InstallUniMate
+  EnableWindow $UniMateLicenseCheckbox $InstallUniMate
+FunctionEnd
+
+Function UniMateLicenseChanged
+  ${NSD_GetState} $UniMateLicenseCheckbox $AcceptUniMateLicenses
+FunctionEnd
+
+Function ShowUniMateOptions
+  !insertmacro MUI_HEADER_TEXT "$(UniMateTitle)" "$(UniMateSubtitle)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ReadINIStr $UniMateSupported "$PLUGINSDIR\preflight.ini" "UniMate" "Supported"
+  ReadINIStr $1 "$PLUGINSDIR\preflight.ini" "UniMate" "Status"
+  ${If} $1 == ""
+    StrCpy $1 "Hardware checks did not complete. Use Install UniMate motion generation after Setup."
+  ${EndIf}
+  ${NSD_CreateCheckbox} 0 3u 100% 14u "$(UniMateChoice)"
+  Pop $UniMateCheckbox
+  ${NSD_OnClick} $UniMateCheckbox UniMateChoiceChanged
+  ${NSD_CreateLabel} 13u 19u -13u 22u "$(UniMateDescription)"
+  Pop $0
+  ${NSD_CreateLabel} 13u 43u -13u 20u "$(UniMateRequirements)"
+  Pop $0
+  ${NSD_CreateLabel} 13u 65u -13u 22u "$1"
+  Pop $0
+  ${NSD_CreateLink} 13u 88u -13u 10u "$(UniMateModelTerms)"
+  Pop $0
+  ${NSD_OnClick} $0 OpenUniMateModelTerms
+  ${NSD_CreateLink} 13u 101u -13u 10u "$(UniMateEncoderTerms)"
+  Pop $0
+  ${NSD_OnClick} $0 OpenUniMateEncoderTerms
+  ${NSD_CreateCheckbox} 0 113u 100% 22u "$(UniMateAccept)"
+  Pop $UniMateLicenseCheckbox
+  ${NSD_OnClick} $UniMateLicenseCheckbox UniMateLicenseChanged
+  ${If} $UniMateSupported != "1"
+    StrCpy $InstallUniMate "0"
+    EnableWindow $UniMateCheckbox 0
+  ${EndIf}
+  ${If} $InstallUniMate == "1"
+    ${NSD_Check} $UniMateCheckbox
+  ${EndIf}
+  ${If} $AcceptUniMateLicenses == "1"
+    ${NSD_Check} $UniMateLicenseCheckbox
+  ${EndIf}
+  ${NSD_GetState} $UniMateCheckbox $InstallUniMate
+  EnableWindow $UniMateLicenseCheckbox $InstallUniMate
+  nsDialogs::Show
+FunctionEnd
+
+Function SaveUniMateOptions
+  ${NSD_GetState} $UniMateCheckbox $InstallUniMate
+  ${NSD_GetState} $UniMateLicenseCheckbox $AcceptUniMateLicenses
+  ${If} $InstallUniMate == "1"
+  ${AndIf} $AcceptUniMateLicenses != "1"
+    MessageBox MB_ICONEXCLAMATION "$(UniMateLicenseRequired)" /SD IDOK
+    Abort
+  ${EndIf}
+FunctionEnd
+
 Function ShowShortcutOptions
   !insertmacro MUI_HEADER_TEXT "$(ShortcutOptionsTitle)" "$(ShortcutOptionsSubtitle)"
   nsDialogs::Create 1018
@@ -1051,6 +1145,14 @@ Section "${SETUP_NAME}"
   ${AndIf} $AcceptKimodoLicenses == "1"
     StrCpy $KimodoArguments "-WithKimodo -AcceptKimodoModelLicenses"
   ${EndIf}
+  StrCpy $UniMateArguments ""
+  ${If} $InstallUniMate == "1"
+  ${AndIf} $UniMateSupported == "1"
+  ${AndIf} $AcceptUniMateLicenses == "1"
+    StrCpy $UniMateArguments "-WithUniMate -AcceptUniMateModelLicenses"
+  ${ElseIf} $UniMateSupported == "1"
+    StrCpy $UniMateArguments "-SkipUniMate"
+  ${EndIf}
 !ifdef SETUP_PREVIEW
   IfSilent install_done
 !else
@@ -1154,7 +1256,7 @@ Section "${SETUP_NAME}"
     StrCpy $1 "PrepareWorkshop"
   ${EndIf}
   ClearErrors
-  ExecWait '"${SETUP_SYSTEM_DIR}\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\installer\windows\Launch-Installed.ps1" -Mode $1 -Guided -NoBrowser $HardwareArguments $KimodoArguments' $0
+  ExecWait '"${SETUP_SYSTEM_DIR}\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\installer\windows\Launch-Installed.ps1" -Mode $1 -Guided -NoBrowser $HardwareArguments $KimodoArguments $UniMateArguments' $0
   IfErrors setup_failed
   ${If} $0 == "3"
     DetailPrint "$(ComponentsNeedAttention)"

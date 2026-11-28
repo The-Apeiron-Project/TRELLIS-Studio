@@ -1,0 +1,80 @@
+"""CPU checks for native UniMate contract and exact glTF conversion."""
+
+from pathlib import Path
+import sys
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from unimate_rig import encode, facing_from_pair, rest_rig, validate_conditioning_names
+from unimate_runtime import checked_manifest
+
+
+class NativeUniMate(unittest.TestCase):
+    def sample(self):
+        parents = [-1, 0, 0, 0, 3]
+        offsets = np.array([[0., .5, 0.], [-.25, -.5, 0.], [.25, -.5, 0.], [0., .3, 0.], [0., .2, .1]])
+        names = ['hip', 'left_support', 'right_support', 'spine', 'head']
+        nodes = [{'translation': offset.tolist(), 'name': name} for name, offset in zip(names, offsets)]
+        for child, parent in enumerate(parents[1:], 1):
+            nodes[parent].setdefault('children', []).append(child)
+        nodes.append({'mesh': 0, 'skin': 0})
+        document = {'nodes': nodes, 'skins': [{'joints': list(range(len(names)))}], 'meshes': [{}]}
+        motion = np.zeros((60, len(names), 12))
+        motion[:, :, 3:9] = np.array([1, 0, 0, 0, 1, 0])
+        motion[:, 0, 1] = offsets[0, 1]
+        motion[:, 0, 11] = .02
+        return document, motion, {'parents': parents, 'tpos_offsets': offsets, 'joint_names': names}
+
+    def test_preserves_complete_motion_basis(self):
+        document, motion, condition = self.sample()
+        rotations, root, translation, report = encode(document, motion, condition)
+        self.assertEqual(root, 0)
+        self.assertEqual(len(rotations), len(document['skins'][0]['joints']))
+        np.testing.assert_allclose(rotations[0][-1], [0, 0, 0, 1], atol=1e-6)
+        np.testing.assert_allclose(translation[-1], [0, .5, 1.18], atol=1e-6)
+        self.assertLess(report['pose_error_m'], 1e-6)
+
+    def test_rejects_wrong_joints_or_parentage(self):
+        document, motion, condition = self.sample()
+        with self.assertRaisesRegex(ValueError, '60 finite poses'):
+            encode(document, motion[:-1], condition)
+        with self.assertRaisesRegex(ValueError, 'parent chains differ'):
+            encode(document, motion, {**condition, 'parents': [-1, 0, 0, 0, 2]})
+        document['nodes'][2]['name'] = document['nodes'][1]['name']
+        with self.assertRaisesRegex(ValueError, 'distinct joint names'):
+            rest_rig(document)
+
+    def test_paired_direction_and_no_degenerate_facing(self):
+        heads = {0: np.array([-.5, 0., 0.]), 1: np.array([.5, 0., 0.]), 2: np.array([-.5, 1., 0.])}
+        np.testing.assert_array_equal(facing_from_pair(heads, 0, 1), [0, 0, 1])
+        np.testing.assert_array_equal(facing_from_pair(heads, 0, 2), [0, 0, 0])
+
+    def test_only_verified_root_prefix_may_be_omitted(self):
+        document, motion, condition = self.sample()
+        original_position = [0., .2, 0.]
+        document['nodes'].append({'name': 'controller', 'translation': original_position, 'children': [0]})
+        document['skins'][0]['joints'].append(6)
+        rotations, root, translation, report = encode(document, motion, condition, ['controller'])
+        self.assertEqual(root, 6)
+        self.assertEqual(len(rotations), 5)
+        self.assertEqual(report['joints'], 6)
+        np.testing.assert_allclose(translation[0], original_position, atol=1e-6)
+        np.testing.assert_allclose(translation[-1], [0., .2, 1.18], atol=1e-6)
+        with self.assertRaisesRegex(ValueError, 'original rig'):
+            validate_conditioning_names(['controller', 'hip', 'head'], ['controller', 'head'], ['controller'])
+
+    def test_exact_prompt_and_fixed_sampling(self):
+        request = {'prompt': 'marche puis s’arrête', 'seed': 42, 'clip_name': 'UniMate · Test', 'frames': 60}
+        self.assertEqual(checked_manifest(request), ('marche puis s’arrête', 42, 'UniMate · Test'))
+        self.assertEqual(checked_manifest({**request, 'prompt': 'A' * 1000})[0], 'A' * 1000)
+        with self.assertRaisesRegex(ValueError, '60 poses'):
+            checked_manifest({**request, 'frames': 90})
+        with self.assertRaisesRegex(ValueError, 'seed'):
+            checked_manifest({**request, 'seed': True})
+
+
+if __name__ == '__main__':
+    unittest.main()

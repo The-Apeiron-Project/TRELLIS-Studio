@@ -32,6 +32,34 @@ export function fitOverlayRect([x0, y0, x1, y1], [left, top, right, bottom]) {
     return [width, 0, left - width * x0, 0, height, top - height * y0];
 }
 
+export function fitOverlayToSilhouette(source, target, sourceAspect) {
+    // A camera turn can narrow a silhouette sharply without changing the model's overall size.
+    const width = (source[2] - source[0]) * sourceAspect, height = source[3] - source[1];
+    const scale = Math.max(target[2] - target[0], target[3] - target[1]) / Math.max(width, height);
+    const w = width * scale, h = height * scale;
+    const left = Math.max(0, Math.min(1 - w, (target[0] + target[2] - w) / 2));
+    const top = Math.max(0, Math.min(1 - h, (target[1] + target[3] - h) / 2));
+    return fitOverlayRect(source, [left, top, left + w, top + h]);
+}
+
+export function projectionImageContent({data, width, height}) {
+    let left = width, top = height, right = 0, bottom = 0, transparent = 0, foreground = 0;
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const alpha = data[(y * width + x) * 4 + 3];
+            if (alpha < 64) transparent++;
+            if (alpha <= 16) continue;
+            if (alpha >= 96) foreground++;
+            left = Math.min(left, x);
+            top = Math.min(top, y);
+            right = Math.max(right, x + 1);
+            bottom = Math.max(bottom, y + 1);
+        }
+    }
+    const cutout = transparent >= Math.max(8, width * height * .01) && foreground >= 16;
+    return {cutout, bounds: cutout ? [left / width, top / height, right / width, bottom / height] : [0, 0, 1, 1]};
+}
+
 export function fitLinkedAffine(source, target) {
     if (!Array.isArray(source) || !Array.isArray(target) || source.length !== 4 || target.length !== 4 ||
         ![0, 1, 2, 3].every(index => inImage(source[index]) && inImage(target[index]))) return null;

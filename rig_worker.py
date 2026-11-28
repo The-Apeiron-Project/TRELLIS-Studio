@@ -25,6 +25,30 @@ def read_landmark_verification():
         return {}
 
 
+def add_initial_clip(job, result, requested):
+    from animation_edits import replace_file
+    from creature_motion_edit import MOTIONS, write_creature_clip
+
+    original = job / 'model.glb'
+    candidate = job / 'rig-work' / 'initial-creature-motion.glb'
+    # The direct GLB is authoritative. Export builds the Blender companion with its clips.
+    (job / 'model.blend').unlink(missing_ok=True)
+    try:
+        clip = write_creature_clip(original, candidate, {'motion': requested})
+    except ValueError as error:
+        warning = f'The rig is ready. {MOTIONS[requested][0]} could not be added. {error}'
+        result.update(animation_warning=warning, creature_motion=dict(
+            requested=requested, applied='none', warning=warning, animated_bones=0))
+    else:
+        replace_file(candidate, original)
+        result['animation_set'].append(dict(
+            id='creature_' + requested, name=clip['clip'], clip=clip['clip'],
+            duration_s=clip['duration_s'], source='TRELLIS Studio procedural motion'))
+        result['creature_motion'] = dict(clip, requested=requested, applied=requested, warning='')
+    finally:
+        candidate.unlink(missing_ok=True)
+
+
 def failure_status(phase, error):
     if creature_phase == 'final' and phase == 'UniRig':
         try:
@@ -122,12 +146,15 @@ try:
         subprocess.run(command,stdout=sys.stdout,stderr=subprocess.STDOUT,check=True,timeout=2400,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         if creature_phase == 'draft':
             from creature_rig import validate_creature_bones
+            from creature_rig_detection import detect_creature_draft
+
             preview = json.loads((JOB / 'rig-preview.json').read_text(encoding='utf-8'))
             bones = validate_creature_bones(preview.get('bones'))
             if preview.get('aligned_to_model') is not True or not (work / 'skeleton.fbx').is_file():
                 raise ValueError('UniRig did not produce an aligned creature skeleton to edit.')
             result = dict(rigged=False, rig_phase='draft', bones=len(bones),
-                          creature_rig=dict(phase='draft', editable=True), rig_engine='UniRig')
+                          creature_rig=dict(phase='draft', editable=True), rig_engine='UniRig',
+                          creature_family=detect_creature_draft(bones))
             write(JOB / 'result.json', result)
             status('done', 'Creature skeleton ready to edit', 100, rig_phase='draft', result=result)
             sys.exit(0)
@@ -142,10 +169,17 @@ try:
     if not data.get('skins'): raise RuntimeError('The result does not contain a skinned skeleton.')
     result=json.loads((JOB/'result.json').read_text(encoding='utf-8'));result['rig_engine']=rig_engine
     if creature_phase == 'final':
+        from creature_rig import GLB_CREATURE_MOTIONS
+        from creature_rig_detection import detect_creature_glb
         from creature_verification import verify_creature
         phase = 'Checking the creature rig'
         result['creature_verification'] = verify_creature(JOB / 'model.glb', edit['bones'])
-        result.update(rig_phase='final', creature_rig=dict(phase='final', editable=False))
+        result.update(rig_phase='final', creature_rig=dict(phase='final', editable=False),
+                      creature_family=detect_creature_glb(data))
+        if edit['motion'] in GLB_CREATURE_MOTIONS:
+            phase = 'Fitting the creature motion'
+            status('running', phase, 95, rig_phase='final')
+            add_initial_clip(JOB, result, edit['motion'])
     profile = result.get('rig_profile')
     if profile:
         if len(data['skins']) != 1 or len(data['skins'][0]['joints']) != profile['joint_count']:

@@ -10,7 +10,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from retarget_motions import author as author_natural_motions
 from studio_import import blender_animation_source, rewrite_animation_names
 
-def export_result(job, arm, meshes, preserved_names, result):
+def export_result(job, arm, meshes, preserved_names, result, *, save_blender=True):
     bpy.ops.object.select_all(action='DESELECT')
     for obj in [arm, *meshes]:
         obj.select_set(True)
@@ -28,9 +28,10 @@ def export_result(job, arm, meshes, preserved_names, result):
     for action in bpy.data.actions:
         if action.name in preserved_names:
             action['studio_original_clip_name'] = preserved_names[action.name]
-    bpy.ops.file.pack_all()
-    bpy.context.preferences.filepaths.save_version = 0
-    bpy.ops.wm.save_as_mainfile(filepath=str(job / 'model.blend'))
+    if save_blender:
+        bpy.ops.file.pack_all()
+        bpy.context.preferences.filepaths.save_version = 0
+        bpy.ops.wm.save_as_mainfile(filepath=str(job / 'model.blend'))
     (job / 'result.json').write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding='utf-8')
     print('ANIMATION_SET', json.dumps(result, ensure_ascii=False), flush=True)
 
@@ -70,7 +71,12 @@ arm.data.pose_position='POSE';bpy.context.view_layer.update()
 if height<=0 and not creature: raise ValueError('The character height is invalid.')
 if creature:
     from creature_motion import author_creature_motion
+    from creature_rig import GLB_CREATURE_MOTIONS
+
     recipe = json.loads((job / 'creature-edit.json').read_text(encoding='utf-8'))
+    fit_motion_after_skin = recipe['motion'] in GLB_CREATURE_MOTIONS
+    if fit_motion_after_skin:
+        recipe = dict(recipe, motion='none')
     clips, motion = author_creature_motion(scene, arm, recipe)
     result = dict(
         bones=len(arm.data.bones), vertices=sum(len(o.data.vertices) for o in meshes),
@@ -79,7 +85,7 @@ if creature:
         animation_warning=motion['warning'], creature_motion=motion, rigged=True,
         limitations='Procedural creature motion previews. Review deformation and contacts for the intended animation.',
     )
-    export_result(job, arm, meshes, preserved_names, result)
+    export_result(job, arm, meshes, preserved_names, result, save_blender=not fit_motion_after_skin)
     sys.exit(0)
 
 world={b.name:(arm.matrix_world@b.head_local,arm.matrix_world@b.tail_local) for b in bones}

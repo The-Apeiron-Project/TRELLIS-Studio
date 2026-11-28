@@ -150,6 +150,26 @@ class GeneratedAnimationCreate(Contract):
     prompt: str = Field(min_length=3, max_length=1000)
     duration: float = Field(default=5, ge=2, le=10, multiple_of=.5)
     seed: int = Field(default=42, ge=0, le=2147483647, strict=True)
+    engine: Literal['kimodo', 'unimate'] = 'kimodo'
+    source_model_id: Identifier | None = None
+
+    @model_validator(mode='before')
+    @classmethod
+    def native_duration(cls, value):
+        if isinstance(value, dict) and value.get('engine') == 'unimate' and 'duration' not in value:
+            return {**value, 'duration': 2}
+        return value
+
+    @model_validator(mode='after')
+    def engine_options(self):
+        if self.engine == 'unimate':
+            if self.source_model_id is None:
+                raise ValueError('Select a rigged source model for UniMate.')
+            if self.duration != 2:
+                raise ValueError('UniMate generates 60 poses at 30 fps (2 seconds).')
+        elif self.source_model_id is not None:
+            raise ValueError('Kimodo saves a reusable humanoid motion without a source model.')
+        return self
 
     @field_validator('name', 'prompt')
     @classmethod
@@ -188,7 +208,11 @@ class GeneratedAnimationItem(Contract):
     stage: str
     preview_url: str | None = None
     preview_root: str | None = None
-    files: dict[str,str] = Field(default_factory=dict,description='Completed-only download URLs for preview.glb, motion.npz and skeleton.json.')
+    family: str = Field(default='humanoid', pattern=r'^[a-z][a-z0-9_]{0,39}$')
+    engine: Literal['kimodo', 'unimate'] = 'kimodo'
+    rig_bound: bool = False
+    source_model_id: Identifier | None = None
+    files: dict[str,str] = Field(default_factory=dict,description='Completed-only download URLs for the animation assets.')
     error: str | None = None
 
 class GeneratedAnimationEngine(Contract):
@@ -201,9 +225,16 @@ class GeneratedAnimationEngine(Contract):
 class GeneratedAnimationLibrary(Contract):
     animations: list[GeneratedAnimationItem]
     engine: GeneratedAnimationEngine
+    engines: dict[Literal['kimodo', 'unimate'], GeneratedAnimationEngine] = Field(default_factory=dict)
     min_duration: float
     max_duration: float
     step: float
+
+class GeneratedAnimationTarget(Contract):
+    ready: bool
+    reason: str
+    family: str | None = None
+    rig_bound: bool = True
 
 class AnimationBatch(Contract):
     clips: list[Animation] = Field(min_length=1, max_length=len(ANIMATIONS))
@@ -256,7 +287,7 @@ class CreatureBone(Contract):
 class CreatureRigCompletion(Contract):
     revision: str = Field(pattern=r'^[a-f0-9]{64}$')
     bones: list[CreatureBone] = Field(min_length=1, max_length=512)
-    motion: Literal['none', 'test', 'quadruped', 'serpentine', 'winged'] = 'test'
+    motion: Literal['none', 'test', 'quadruped', 'quadruped_walk', 'quadruped_trot', 'bird_flight', 'serpentine', 'winged'] = 'test'
 
     @model_validator(mode='before')
     @classmethod
@@ -265,9 +296,25 @@ class CreatureRigCompletion(Contract):
         return validate_creature_edit(value)
 
 
+class RigJointPosition(Contract):
+    id: str
+    position: tuple[float, float, float]
+
+
+class RigRefinement(Contract):
+    revision: str = Field(pattern=r'^[a-f0-9]{64}$')
+    joints: list[RigJointPosition]
+
+    @model_validator(mode='before')
+    @classmethod
+    def validate_edit(cls, value):
+        from rig_refinement import validate_rig_refinement
+        return validate_rig_refinement(value)
+
+
 class CreatureMotion(Contract):
     revision: str = Field(pattern=r'^[0-9]{1,24}$')
-    motion: Literal['test', 'quadruped', 'serpentine', 'winged', 'swim']
+    motion: Literal['test', 'quadruped', 'quadruped_walk', 'quadruped_trot', 'bird_flight', 'serpentine', 'winged', 'swim']
     name: str | None = None
     duration_s: float | None = Field(default=None, ge=2, le=12)
     amplitude: float | None = Field(default=None, ge=.1, le=2)

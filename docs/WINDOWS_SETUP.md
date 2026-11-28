@@ -60,6 +60,17 @@ treat a SHA-256 checksum as an Authenticode signature.
    3.10+, glibc 2.35+ and an AVX2/FMA/F16C CPU are required. Ubuntu 22.04 or newer
    is the reference; this component needs neither NVIDIA CUDA nor a system C++
    compiler. Setup does not enable WSL, create a Linux user or restart Windows.
+
+   The **Optional UniMate motion generation** page adds experimental text-to-motion
+   for supported humanoid and creature rigs. The separate checkbox is unchecked on
+   a fresh installation. UniMate needs an initialized WSL2 Linux x64 distribution,
+   one NVIDIA GPU visible to Windows and WSL2 with compute capability 8.6 or 8.9
+   and at least 6,000 MiB of VRAM, and NVIDIA Windows driver 551.61 or later. Read and accept the UniMate
+   non-commercial model terms and FLAN-T5 encoder terms to download approximately
+   2.18 GB of model files plus the CUDA runtime packages. Setup can prepare any
+   missing shared Python and CUDA packages on a Workshop-only installation. The
+   existing UniRig runtime is reused when compatible. See
+   [generated motions](MOTION_GENERATION.md#optional-unimate-installation-on-windows).
 2. Open **TRELLIS Studio** or **TRELLIS Server** from the Start menu. Setup can
    also create a desktop shortcut. The workshop downloads the private Python
    runtime and libraries over HTTPS during Server setup or the first Desktop
@@ -125,6 +136,12 @@ complete its first-run setup and rerun this shortcut. See
 [generated motions](MOTION_GENERATION.md) for exact versions, storage locations
 and practical limits. Saved motions remain reusable when generation is disabled.
 
+**Install UniMate motion generation** adds the optional CUDA engine later. Stop
+Studio or Server first. If setup stops while downloading or verifying, correct
+the issue reported in `logs/component-setup.log`, then open **Repair or resume
+components** from the Start menu. The repair reuses verified downloads and the
+license acceptance for the exact component manifest.
+
 The packaged copy keeps a separate library from a source installation. The
 default packaged ports are 7870 (Studio) and 7871 (MCP), separate from the
 source installation's 7860/7861. Override them with `TRELLIS_PORT` and
@@ -143,6 +160,7 @@ the optional elevated Windows Firewall rule, remove it separately in Windows Fir
 when permanently retiring that installation; the per-user uninstaller does not elevate.
 The optional Kimodo engine and verified cache in the Linux user's home directory
 are also retained; they are not embedded in the Setup executable or a collection ZIP.
+UniMate's optional runtime, model files and WSL packages are retained in the same way.
 
 ## GPU profiles
 

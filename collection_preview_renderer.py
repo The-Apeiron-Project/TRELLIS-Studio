@@ -18,7 +18,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
 THREE = ROOT / 'node_modules' / 'three'
-MODULES = {'collection-preview-render.js', 'collection-preview-capture.js'}
+MODULES = {'collection-preview-render.js', 'collection-preview-capture.js', 'texture-projection-auto-align.js'}
 IMAGE_SIZE = (384, 310)
 TIMEOUT_SECONDS = 50
 MAX_IMAGE_BYTES = 1_000_000
@@ -26,6 +26,7 @@ IMPORT_MAP = '{"imports":{"three":"./vendor/build/three.module.js","three/addons
 IMPORT_HASH = base64.b64encode(hashlib.sha256(IMPORT_MAP.encode()).digest()).decode()
 HTML = f'''<!doctype html>
 <meta charset="utf-8">
+<meta name="collection-reference" content="reference.png">
 <script type="importmap">{IMPORT_MAP}</script>
 <script type="module" src="./collection-preview-render.js"></script>
 '''.encode()
@@ -87,6 +88,25 @@ def _stop_browser(process):
             process.wait(timeout=2)
 
 
+def _reference_thumbnail(source):
+    path = source.parent / 'input.png'
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        with Image.open(path, formats=('PNG',)) as image:
+            if image.width * image.height > 16_000_000:
+                return None
+            image.thumbnail((256, 256), Image.Resampling.LANCZOS)
+            rgba = image.convert('RGBA')
+            if rgba.getchannel('A').getextrema()[0] == 255:
+                return None
+            stream = BytesIO()
+            rgba.save(stream, 'PNG')
+            return stream.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+
+
 def _thumbnail_server(source, token, results, finished):
     class RendererHandler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -120,6 +140,12 @@ def _thumbnail_server(source, token, results, finished):
                 return
             if path == 'model.glb':
                 file, mime = source, 'model/gltf-binary'
+            elif path == 'reference.png':
+                data = _reference_thumbnail(source)
+                self._start(200 if data else 204, 'image/png', len(data) if data else 0)
+                if data:
+                    self.wfile.write(data)
+                return
             elif path in MODULES:
                 file, mime = ROOT / 'web' / path, 'text/javascript'
             elif path and path.startswith('vendor/') and path.endswith('.js'):
@@ -165,6 +191,10 @@ def _thumbnail_server(source, token, results, finished):
             except (OSError, ValueError):
                 self.send_error(400)
                 return
+            if name == 'textured':
+                yaw = self.headers.get('X-Front-Yaw')
+                if yaw in ('0', '90', '180', '-90'):
+                    results['front_yaw'] = int(yaw)
             results[name] = payload
             try:
                 self._start(204, 'text/plain', 0)
@@ -177,6 +207,11 @@ def _thumbnail_server(source, token, results, finished):
 
 def render_collection_preview(glb: Path, *, cancel: threading.Event | None = None) -> tuple[bytes, bytes]:
     """Return the textured and clay WebP bytes for one self-contained GLB."""
+    images, _ = render_collection_card(glb, cancel=cancel)
+    return images
+
+
+def render_collection_card(glb: Path, *, cancel: threading.Event | None = None):
     browser = _find_browser()
     if not browser:
         raise RuntimeError('A local Chromium browser (Edge or Chrome) is required for Collection previews.')
@@ -217,7 +252,7 @@ def render_collection_preview(glb: Path, *, cancel: threading.Event | None = Non
                         raise RuntimeError('The Collection preview render timed out.')
                 if 'error' in results:
                     raise RuntimeError(results['error'].decode('utf-8', 'replace'))
-                return results['textured'], results['clay']
+                return (results['textured'], results['clay']), results.get('front_yaw')
             finally:
                 try:
                     if process:

@@ -1,8 +1,20 @@
 # Generated motions and My animations
 
-Studio keeps generated humanoid motions in **My animations**, separately from the standard animation catalogue. Generate a motion once, inspect its preview, then use **Add to model** on compatible rigged characters. Each application appends the motion to the selected model, keeping the same ID and collection card. It does not run the generator again. The saved motion remains reusable on other characters.
+Studio keeps generated motions in **My animations** in the **Humanoids** and **Creatures** workspaces. Generate a motion, inspect its preview, then use **Add to model** to append it to a compatible model. Application retains the collection card and runs without inference.
 
-This is an optional, experimental local component. **Windows Setup can download, build, verify and configure the CPU runtime when you select Kimodo and accept its separate model licences.** The option is off by default and is available with Workshop or Full Studio, in both Desktop and Server. No hosted inference service is used. Existing saved motions can still be reused when generation is disabled.
+Use **Delete animation** on a personal motion card to remove it from the library. Clips already added to models remain in **Added**. Wait for an active application to finish, or cancel an active generation before deleting its card.
+
+**Humanoids** offers Kimodo by default and UniMate when configured. Kimodo generates a reusable humanoid motion on CPU. UniMate generates a two-second clip directly on a selected rig and is also the text-to-motion engine in **Creatures**. A saved UniMate clip can be applied to the same rest skeleton. Select a rigged model in the collection before generating with UniMate. Studio checks the rig and shows its eligibility next to the form.
+
+Both engines run locally. Windows Setup offers Kimodo CPU and experimental UniMate CUDA as separate options in both Desktop and Server, including Workshop-only installations. UniMate uses the native 60-pose checkpoint at 30 fps. Its public weights use CC BY-NC 4.0. Existing saved motions remain available when either generator is disabled. [UniMate and its licences](https://github.com/Friedrich-M/UniMate#-license)
+
+## Optional UniMate installation on Windows
+
+1. Initialize a WSL2 Linux x64 distribution, such as Ubuntu 22.04. UniMate needs one NVIDIA GPU visible to Windows and WSL2 with compute capability 8.6 or 8.9, at least 6,000 MiB VRAM and Windows driver 551.61 or later.
+2. Select **Install UniMate text-to-motion (non-commercial use)** and accept the linked [UniMate weights](https://huggingface.co/Linzhan/UniMate/blob/174fc755ec248d0c98f27759b7a95648e7f05905/LICENSE) and [FLAN-T5 encoder](https://huggingface.co/google/flan-t5-base/blob/7bcac572ce56db69c1ea7c8af255c5d7c9672fc2/README.md) terms. Setup prepares or reuses the shared CUDA Python packages and verifies prerequisites before downloading about 2.18 GB of model files.
+3. Start or restart Studio. Select a compatible rig, open **My animations** and use **UniMate** to generate a clip for that skeleton.
+
+To add it later, use **Install UniMate motion generation** in the Start menu. Use **Repair or resume components** after an interruption. Verified files under `models/unimate/` can be reused. The Setup executable contains the installer scripts and manifest.
 
 ## Optional automatic installation on Windows
 

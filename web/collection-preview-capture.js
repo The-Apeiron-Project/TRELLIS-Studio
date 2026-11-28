@@ -79,7 +79,25 @@ export function createCapture() {
   const clayFlat = clay.clone();
   clayFlat.flatShading = true;
   const camera = new THREE.OrthographicCamera();
-  const view = new THREE.Vector3(.22, .13, 1).normalize();
+  const up = new THREE.Vector3(0, 1, 0);
+
+  function frame(centre, size, span, direction, aspect) {
+    camera.position.copy(centre).addScaledVector(direction, span * 2.5);
+    camera.lookAt(centre);
+    camera.updateMatrixWorld();
+    const extent = column => {
+      const axis = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, column);
+      return Math.abs(axis.x)*size.x + Math.abs(axis.y)*size.y + Math.abs(axis.z)*size.z;
+    };
+    const half = Math.max(extent(1), extent(0) / aspect) * .55;
+    camera.left = -half * aspect;
+    camera.right = half * aspect;
+    camera.top = half;
+    camera.bottom = -half;
+    camera.near = span * .01;
+    camera.far = span * 5;
+    camera.updateProjectionMatrix();
+  }
 
   function disposeModels(scenes, materials) {
     const geometries = new Set();
@@ -115,7 +133,7 @@ export function createCapture() {
   const loader = new GLTFLoader(manager);
 
   return {
-    async render(bytes, signal) {
+    async render(bytes, signal, reference = null) {
       const gltf = await loader.parseAsync(bytes, '');
       const model = gltf.scene;
       const originals = new Set();
@@ -129,22 +147,33 @@ export function createCapture() {
         const size = bounds.getSize(new THREE.Vector3());
         const span = size.length();
         if (!Number.isFinite(span) || span <= 0) throw new Error('The model has no preview bounds.');
-        camera.position.copy(centre).addScaledVector(view, span * 2.5);
-        camera.lookAt(centre);
-        camera.updateMatrixWorld();
-        const projection = column => {
-          const axis = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, column);
-          return Math.abs(axis.x) * size.x + Math.abs(axis.y) * size.y + Math.abs(axis.z) * size.z;
-        };
-        const aspect = width / height;
-        const y = Math.max(projection(1), projection(0) / aspect) * .55;
-        camera.left = -y * aspect;
-        camera.right = y * aspect;
-        camera.top = y;
-        camera.bottom = -y;
-        camera.near = span * .01;
-        camera.far = span * 5;
-        camera.updateProjectionMatrix();
+        let frontYaw = null;
+        if (reference) {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 128;
+          const ctx = canvas.getContext('2d', {willReadFrequently: true});
+          renderer.setSize(128, 128, false);
+          try {
+            const {inferFrontYaw} = await import('./texture-projection-auto-align.js');
+            frontYaw = inferFrontYaw(reference, yaw => {
+              signal.throwIfAborted();
+              const direction = new THREE.Vector3(0,0,1).applyAxisAngle(up, THREE.MathUtils.degToRad(yaw));
+              frame(centre, size, span, direction, 1);
+              renderer.render(scene, camera);
+              ctx.clearRect(0, 0, 128, 128);
+              ctx.drawImage(renderer.domElement, 0, 0);
+              return ctx.getImageData(0, 0, 128, 128);
+            });
+          } catch (error) {
+            signal.throwIfAborted();
+            console.warn('Using the default Collection camera.', error);
+          } finally {
+            renderer.setSize(width, height, false);
+          }
+        }
+        const view = new THREE.Vector3(.22, .13, 1).normalize();
+        view.applyAxisAngle(up, THREE.MathUtils.degToRad(frontYaw ?? 0));
+        frame(centre, size, span, view, width / height);
         renderer.render(scene, camera);
         const textured = await imageBlob(renderer.domElement);
         signal.throwIfAborted();
@@ -158,7 +187,7 @@ export function createCapture() {
         renderer.render(scene, camera);
         const neutral = await imageBlob(renderer.domElement);
         signal.throwIfAborted();
-        return {textured, neutral};
+        return {textured, neutral, frontYaw};
       } finally {
         model.removeFromParent();
         disposeModels(gltf.scenes, originals);

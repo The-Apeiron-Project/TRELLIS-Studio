@@ -21,6 +21,23 @@
 #creatureBoneCount { flex-shrink: 0; color: var(--accent); font: 10px Consolas, monospace; }
 #creatureRigForm { display: grid; gap: 12px; }
 #creatureRigEditor [hidden] { display: none; }
+.creature-family {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--muted);
+  border-radius: 8px;
+  background: #b6c8a608;
+  overflow-wrap: anywhere;
+}
+.creature-family[data-detected="true"] { border-left-color: var(--accent); }
+.creature-family strong { display: block; margin-bottom: 4px; font-size: 12px; }
+.creature-family .hint { margin: 0; line-height: 1.5; }
+.creature-first-motion { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.creature-first-motion .field { margin-top: 0; }
+#animationRigState[data-family]:not([data-family=""]) { color: var(--accent); }
+.creature-rig-editing #creationPanel > .panel-heading { display: none; }
+.creature-rig-submit { padding-bottom: 12px; }
+.creature-rig-submit .ui-icon { display: none; }
 .creature-fields { padding: 0; margin: 0; border: 0; min-inline-size: 0; }
 .creature-fields .field { min-inline-size: 0; }
 .creature-fields > .hint, #creatureMotionHint { margin: 0; }
@@ -44,7 +61,20 @@
 .creature-rig-editing .animation-tabs, .creature-rig-editing .animation-target { display: none; }
 .creature-rig-editing .viewport-docks, .creature-rig-editing #sourceThumb { visibility: hidden; }
 
-.creature-motion-panel { padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.creature-preset-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 11px; }
+.creature-preset-tools select { width: min(100%, 160px); min-height: 36px; font-size: 11px; padding: 7px 9px; }
+.creature-preset-tools button { flex: none; min-height: 36px; padding: 7px 9px; color: #c6dab4; }
+#creaturePresetGalleryRetry { margin-bottom: 10px; }
+.creature-preset-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; }
+.animation-mode .creature-preset-card .creature-preset-preview { height: 144px; }
+.creature-preset-card .creature-preset-preview .personal-preview-toggle { top: 8px; bottom: auto; left: 8px; transform: none; min-width: 60px; min-height: 28px; opacity: 1; }
+.creature-preset-details { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; padding: 10px 12px 11px; align-items: baseline; }
+.creature-preset-card .creature-preset-details h3 { margin: 0; overflow-wrap: anywhere; }
+.creature-preset-meta { color: #b8c7ac; font-size: 10px; text-align: right; line-height: 1.45; }
+.animation-card .creature-preset-details p { grid-column: 1 / -1; min-height: 0; margin: 0; font-size: 10px; }
+.creature-preset-card .creature-preset-use { min-height: 36px; margin: 0 12px 12px; width: calc(100% - 24px); font-size: 11px; }
+.creature-motion-settings { margin-top: 15px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; scroll-margin-top: 56px; }
+@media (max-width: 850px) { .creature-motion-settings { scroll-margin-top: 116px; } }
 .creature-motion-panel [hidden] { display: none; }
 .creature-motion-panel .hint { margin: 0 0 10px; }
 .creature-motion-panel .hint:empty { display: none; }
@@ -55,6 +85,38 @@
 .creature-motion-swim legend { font-size: 11px; color: var(--muted); }
 .creature-motion-panel .creature-motion-reason { color: #d8b47b; }
 #creatureMotionAdd { width: 100%; justify-content: center; margin-top: 8px; }
+
+.animation-tracks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 10px;
+}
+.animation-tracks button { min-height: 39px; min-width: 0; padding: 6px; border: 1px solid transparent; border-radius: 7px; }
+.animation-tracks button[aria-pressed="true"] { border-color: #8aa965; background: #b9ee8214; color: var(--accent); }
+.animation-tracks button > .ui-icon { display: none; }
+.rig-preparing .animation-tracks, .creature-rig-editing .animation-tracks,
+.rig-refinement-active .animation-tracks { display: none; }
+#rigPanel .animation-tabs button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 43px;
+  padding-inline: 3px;
+  white-space: normal;
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 3px;
+  line-height: 1.2;
+}
+#rigPanel .animation-tabs button > .ui-icon { display: none; }
+#rigPanel .animation-tabs button > b { flex: none; padding: 2px 4px; }
+#rigPanel #animationTabPersonal { flex-grow: 1.4; }
+#rigPanel[data-animation-track="creature"] #personalAnimationCards { grid-template-columns: minmax(0, 1fr); }
+.animation-category[hidden] { display: none; }
 
 #animationDurationControl[hidden] { display: none; }
 #animationClipNotice { margin: 0 0 12px; color: #cbdcba; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
