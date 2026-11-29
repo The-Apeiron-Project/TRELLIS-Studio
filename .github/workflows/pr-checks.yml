@@ -35,6 +35,7 @@ jobs:
       - name: Test packaging, versions, installers and Server storage
         run: |
           python -S -B tests/public_packaging.py
+          python -S -B tests/setup_download_tls.py
           python -S -B tests/studio_release.py
           python -S -B tests/hi3d_weights.py
           python -S -B tests/kimodo_installer.py

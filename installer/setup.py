@@ -1,6 +1,9 @@
 """Resumable Windows installation. Uses only the standard library until venvs exist."""
 from pathlib import Path,PurePosixPath
 import argparse,hashlib,json,os,platform,shutil,subprocess,sys,tempfile,time,urllib.request,zipfile
+import ssl
+from urllib.error import URLError
+from urllib.parse import urlsplit
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -19,6 +22,57 @@ def run(*args,**kwargs):
     else:print('>',*map(str,args),flush=True)
     return subprocess.run(list(map(str,args)),cwd=ROOT,check=True,**kwargs)
 
+
+class DownloadCertificateError(RuntimeError):
+    """An HTTPS peer's certificate could not be verified."""
+
+
+def windows_tls_curl():
+    if sys.platform != 'win32' or not os.environ.get('SystemRoot'):
+        return None
+    system_root = Path(os.environ['SystemRoot'])
+    sysnative = system_root / 'Sysnative'  # Native system binaries when Setup uses a 32-bit process.
+    curl = (sysnative if sysnative.is_dir() else system_root / 'System32') / 'curl.exe'
+    if not curl.is_file():
+        return None
+    try:
+        version = subprocess.run([str(curl), '--disable', '--version'], capture_output=True,
+                                 timeout=5, creationflags=subprocess.CREATE_NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if version.returncode == 0 and b'Schannel' in version.stdout.split(b'\n', 1)[0].split():
+        return curl
+    return None
+
+
+def download_with_schannel(curl, request, part, offset):
+    origin = urlsplit(request.full_url)
+    if origin.scheme != 'https' or not origin.hostname:
+        raise DownloadCertificateError('Windows certificate verification requires an HTTPS download.')
+    # Keep the configured HTTPS proxy in the child environment, without exposing it in the command or log.
+    environment = os.environ.copy()
+    proxy = urllib.request.getproxies().get('https')
+    if proxy and not urllib.request.proxy_bypass(origin.netloc):
+        environment['https_proxy'] = proxy
+    command = [str(curl), '--disable', '--silent', '--fail', '--location', '--max-redirs', '10',
+               '--proto', '=https', '--proto-redir', '=https', '--globoff', '--connect-timeout', '120',
+               '--speed-time', '120', '--speed-limit', '1', '--user-agent', request.get_header('User-agent', 'TRELLIS-Studio/3.1'),
+               '--output', str(part), '--write-out', '%{http_code}', '--url', request.full_url]
+
+    def transfer(extra):
+        return subprocess.run(command + extra, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+
+    result = transfer(['--continue-at', '-'] if offset else [])
+    if offset and (result.returncode in (33, 36) or (result.returncode == 22 and result.stdout == b'416')):
+        # The server declined the saved byte range. Let curl restart after the HTTPS connection succeeds.
+        result = transfer([])
+    if result.returncode == 60:
+        raise DownloadCertificateError(f'Windows could not verify the HTTPS certificate for {origin.hostname}.')
+    if result.returncode:
+        raise RuntimeError(f'HTTPS download failed for {origin.hostname} (Windows curl exit {result.returncode}).')
+
+
 def fetch(entry,target,*,root=ROOT):
     target=Path(target);target.parent.mkdir(parents=True,exist_ok=True)
     if target.is_file() and (not entry.get('bytes') or target.stat().st_size==entry['bytes']) and digest(target)==entry['sha256']:
@@ -29,18 +83,36 @@ def fetch(entry,target,*,root=ROOT):
         part.replace(target)
         print('Verified completed download:',target.relative_to(root),flush=True)
         return
+    curl = None
     for attempt in range(4):
         try:
             offset=part.stat().st_size if part.exists() else 0
             request=urllib.request.Request(entry['url'],headers={'User-Agent':'TRELLIS-Studio/3.1','Range':f'bytes={offset}-'})
-            with urllib.request.urlopen(request,timeout=120) as response:
-                append=offset>0 and response.status==206
-                print('Downloading:',target.name,('(resuming)' if append else ''),flush=True)
-                with part.open('ab' if append else 'wb') as out:
-                    shutil.copyfileobj(response,out,8*1024**2)
+            if curl is None:
+                try:
+                    with urllib.request.urlopen(request,timeout=120) as response:
+                        append=offset>0 and response.status==206
+                        print('Downloading:',target.name,('(resuming)' if append else ''),flush=True)
+                        with part.open('ab' if append else 'wb') as out:
+                            shutil.copyfileobj(response,out,8*1024**2)
+                except (URLError, ssl.SSLCertVerificationError) as error:
+                    if not isinstance(getattr(error, 'reason', error), ssl.SSLCertVerificationError):
+                        raise
+                    host = urlsplit(request.full_url).hostname or 'unknown host'
+                    curl = windows_tls_curl() if request.type == 'https' else None
+                    if curl is None:
+                        raise DownloadCertificateError(f'Could not verify the HTTPS certificate for {target.name} ({host}). '
+                                                       'Check Windows certificate trust and see the Windows Setup guide.') from None
+                    print(f'Trying Windows certificate verification for {target.name} ({host}).', flush=True)
+            if curl is not None:
+                offset = part.stat().st_size if part.exists() else 0
+                download_with_schannel(curl, request, part, offset)
             if entry.get('bytes') and part.stat().st_size!=entry['bytes']:raise RuntimeError('Incomplete download: '+target.name)
             if digest(part)!=entry['sha256']:raise RuntimeError('Checksum mismatch. Remove this .part file before retrying: '+str(part))
             part.replace(target);return
+        except DownloadCertificateError:
+            print(f'Download certificate check failed: {target.name}.', flush=True)
+            raise
         except Exception:
             if attempt==3:raise
             time.sleep(2)
