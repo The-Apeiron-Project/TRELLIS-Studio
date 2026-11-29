@@ -8,12 +8,12 @@ import {createGenerationMonitor} from './workflow-run.js?v=hd-ultratex-uv';
 import {createStudioTools} from './studio-tools.js?v=studio-timing';
 import {createAssetDetails,assetTypeName} from './asset-details.js?v=detail-study';
 import {createPrintCopy} from './print-copy.js?v=3.4.0';
-import {createAnimationStudio} from './animation-studio.js?v=creature-fish-insect';
-import {createCreatureCameraFollow,createCreatureTrialClip,creatureTrialRoot,playCreatureTrial,savedCreatureMotionRoot} from './creature-trial-playback.js?v=creature-fish-insect';
+import {createAnimationStudio} from './animation-studio.js?v=creature-dragon';
+import {createCreatureCameraFollow,createCreatureTrialClip,creatureTrialRoot,playCreatureTrial,savedCreatureMotionRoot} from './creature-trial-playback.js?v=creature-dragon';
 import {createRigSetupViewer} from './rig-setup-viewer.js?v=3.4.0';
 import {captureRigRestPose,createRigRefinementViewer} from './rig-refinement-viewer.js?v=2';
 import {createCreatureRigViewer} from './creature-rig-viewer.js?v=rig-upgrades';
-import {isCreatureRig,isCreatureRigDraft} from './creature-rig-editor.js?v=animation-tracks';
+import {isCreatureRig,isCreatureRigDraft} from './creature-rig-editor.js?v=creature-dragon';
 import {createModelImport} from './import-model.js?v=3.4.0';
 import {createMultiviewInputs} from './multiview-inputs.js?v=comfyui-profiles';
 import {createReferencePreview} from './reference-preview.js?v=studio-visual-refinement';
@@ -1028,7 +1028,7 @@ function stopCreatureTrial() {
 
 function followClipRoot(root, motion) {
   clipCameraFollow?.clear();
-  clipCameraFollow = root ? createCreatureCameraFollow(root, camera, controls.target, motion === 'jellyfish_turn') : null;
+  clipCameraFollow = root ? createCreatureCameraFollow(root, camera, controls.target, ['jellyfish_turn','dragon_flap_glide'].includes(motion)) : null;
 }
 
 function resetTravelingClip() {

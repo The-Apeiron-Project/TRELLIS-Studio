@@ -50,7 +50,7 @@ $taskRequired+=@('generated_animations.py','generated_creature_motion.py','gener
 $taskRequired+=@('creature_preset_catalogue.py','web/creature-preset-gallery.js','web/creature-trial-playback.js','animations/creature-previews/quadruped.glb',
     'animations/creature-previews/bird.glb','animations/creature-previews/jellyfish.glb',
     'animations/creature-previews/serpentine.glb','animations/creature-previews/fish.glb',
-    'animations/creature-previews/hexapod.glb','animations/creature-previews/NOTICE.md')
+    'animations/creature-previews/hexapod.glb','animations/creature-previews/dragon.glb','animations/creature-previews/NOTICE.md')
 $taskRequired+=@('Install Kimodo.cmd','installer/install_kimodo.py','installer/kimodo-manifest.json',
     'installer/kimodo_install_common.py','installer/kimodo_install_linux.py','installer/windows/Install-Kimodo.ps1')
 $taskRequired+=@('installer/install_unimate.py','installer/unimate-manifest.json','installer/unimate_install_linux.py',

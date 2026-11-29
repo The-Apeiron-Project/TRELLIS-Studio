@@ -1,13 +1,14 @@
-import {createCreaturePresetGallery} from './creature-preset-gallery.js?v=creature-fish-insect';
+import {createCreaturePresetGallery} from './creature-preset-gallery.js?v=creature-dragon';
 
 const quadrupedWalk = 'quadruped_walk';
 const quadrupedTrot = 'quadruped_trot';
-const trialMotions = new Set(['quadruped_alert', 'quadruped_walk_stop', 'bird_glide', 'bird_flap_glide',
+const trialMotions = new Set(['quadruped_alert', 'quadruped_walk_stop', 'bird_glide', 'bird_flap_glide', 'dragon_flap_glide',
   'serpent_straight', 'serpent_slither', 'jellyfish_pulse', 'jellyfish_turn', 'fish_swim', 'hexapod_walk']);
-const fixedCycles = new Map([['quadruped_alert', 1], ['bird_glide', 1], ['bird_flap_glide', 3], ['jellyfish_turn', 2]]);
+const fixedCycles = new Map([['quadruped_alert', 1], ['bird_glide', 1], ['bird_flap_glide', 3], ['dragon_flap_glide', 3], ['jellyfish_turn', 2]]);
 const creatureFamilies = new Map([
   ['quadruped', {id: 'quadruped', label: 'Quadruped', firstMotion: quadrupedWalk}],
   ['bird', {id: 'bird', label: 'Bird', firstMotion: 'bird_flight'}],
+  ['dragon', {id: 'dragon', label: 'Dragon', firstMotion: 'dragon_flap_glide'}],
   ['serpentine', {id: 'serpentine', label: 'Serpentine', firstMotion: 'serpent_straight'}],
   ['jellyfish', {id: 'jellyfish', label: 'Jellyfish', firstMotion: 'jellyfish_pulse'}],
   ['fish', {id: 'fish', label: 'Fish', firstMotion: 'fish_swim'}],
@@ -88,7 +89,7 @@ export function createCreatureMotions({api, canEdit, apply, onCapabilitiesChange
       duration.min = minimum;
       timingHint.textContent = `Allow at least ${minimum.toLocaleString('en-US')} s for walking and the final stop.`;
     } else {
-      timingHint.textContent = motion?.id === 'bird_flap_glide' ? 'Three wingbeats, then glide.' : '';
+      timingHint.textContent = ['bird_flap_glide','dragon_flap_glide'].includes(motion?.id) ? 'Three wingbeats, then glide.' : '';
     }
     timingHint.hidden = !timingHint.textContent;
     $('creatureMotionDescription').textContent = motion?.description || '';

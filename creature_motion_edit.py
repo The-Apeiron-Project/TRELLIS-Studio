@@ -38,6 +38,7 @@ MOTIONS = {
     'bird_flight': ('Bird flight', 'An in-place flight loop with measured wing chains, coordinated flaps and body lift.'),
     'bird_glide': ('Bird glide', 'Glide forward on outstretched wings with a gentle descent.'),
     'bird_flap_glide': ('Bird flap and glide', 'Three coordinated wingbeats lead into a steady forward glide.'),
+    'dragon_flap_glide': ('Dragon flap and glide', 'Tuck all four legs, drive three wingbeats and settle into a forward glide.'),
     'winged': ('Creature wing flap', 'A flap preview for two distinct lateral joint chains.'),
     'swim': ('Creature swim', 'The bell contracts quickly, reopens slowly and sends a delayed wave down the trailing branches.'),
     'jellyfish_pulse': ('Jellyfish slow pulse', 'Hover as the bell contracts and opens slowly, with the tentacles trailing behind.'),
@@ -51,8 +52,10 @@ LIMITS = dict(duration_s=[2., 12.], amplitude=[.1, 2.], cycles=[1, 4],
 GAIT_SOLVERS = {'quadruped_walk': solve_walk, 'quadruped_trot': solve_trot,
                 'quadruped_alert': solve_alert, 'quadruped_walk_stop': solve_walk_stop}
 BIRD_MOTIONS = frozenset({'bird_flight', 'bird_glide', 'bird_flap_glide'})
-ONE_SHOT_MOTIONS = frozenset({'quadruped_walk_stop', 'bird_flap_glide', 'jellyfish_turn'})
-FIXED_CYCLES = {'quadruped_alert': 1, 'bird_glide': 1, 'bird_flap_glide': 3, 'jellyfish_turn': 2}
+FLIGHT_MOTIONS = BIRD_MOTIONS | {'dragon_flap_glide'}
+THREE_WINGBEATS = frozenset({'bird_flap_glide', 'dragon_flap_glide'})
+ONE_SHOT_MOTIONS = THREE_WINGBEATS | {'quadruped_walk_stop', 'jellyfish_turn'}
+FIXED_CYCLES = {'quadruped_alert': 1, 'bird_glide': 1, **dict.fromkeys(THREE_WINGBEATS, 3), 'jellyfish_turn': 2}
 MOTION_DEFAULTS = {
     'quadruped_trot': {'cycles': 4},
     'quadruped_alert': {'cycles': 1},
@@ -60,6 +63,7 @@ MOTION_DEFAULTS = {
     'bird_flight': {'cycles': 4, 'duration_s': 3.},
     'bird_glide': {'cycles': 1},
     'bird_flap_glide': {'cycles': 3, 'duration_s': 5.},
+    'dragon_flap_glide': {'cycles': 3, 'duration_s': 5.},
     'serpent_straight': {'duration_s': 4.},
     'serpent_slither': {'duration_s': 4.},
     'jellyfish_pulse': {'duration_s': 6., 'cycles': 1},
@@ -99,7 +103,7 @@ def validate_creature_motion_recipe(value):
         raise ValueError(f'{MOTIONS[motion][0]} requires {FIXED_CYCLES[motion]} cycles.')
     if motion == 'quadruped_walk_stop' and result['duration_s'] < max(3., result['cycles'] * 1.25 + .8):
         raise ValueError('Allow at least 1.25 seconds per walking cycle and 0.8 seconds to hold the final stance.')
-    if motion == 'bird_flap_glide' and result['duration_s'] < 4.:
+    if motion in THREE_WINGBEATS and result['duration_s'] < 4.:
         raise ValueError('Allow at least four seconds for three wingbeats and a terminal glide.')
     if motion == 'jellyfish_turn' and result['duration_s'] < 3.:
         raise ValueError('Allow at least three seconds for the two steering pulses.')
@@ -380,12 +384,14 @@ def _rotation(rig, index, axis, angle, *, rest_offset=None):
     return _continuous(Rotation.from_matrix(base @ delta).as_quat())
 
 
-def _bird_setup(rig, detection):
-    if detection['family'] != 'bird' or detection['status'] != 'detected':
+def _flight_setup(rig, detection, dragon):
+    if dragon and (detection['family'] != 'dragon' or detection['status'] != 'detected'):
+        raise ValueError('Dragon flight needs four supporting legs and two distinct wings on the same rig.')
+    if not dragon and (detection['family'] != 'bird' or detection['status'] != 'detected'):
         raise ValueError('Bird flight needs a recognized avian rig with two lateral wings and a forward direction.')
     wings = detection.get('wings') or {}
     if set(wings) != {'left', 'right'} or any(len(chain) < 2 for chain in wings.values()):
-        raise ValueError('Bird flight needs two articulated wing chains.')
+        raise ValueError('Flight needs two articulated wing chains.')
     left, right = set(wings['left']), set(wings['right'])
     wing_joints = left | right
     if left & right or rig.root in wing_joints or not wing_joints <= set(rig.joints):
@@ -544,13 +550,73 @@ def _perched_body_pitch(rig, detection, wings, forward):
     return min(elevation - math.radians(14.), math.radians(54.)), neck[:-1]
 
 
-def _bird_solve(rig, detection, times, options):
-    wings, forward, lateral, extensions, span = _bird_setup(rig, detection)
+def _dragon_spread(rig, chain, outward):
+    # A bat-like wrist can stand above the shoulder even when the outer tip points down.
+    # Fit the leading edge in the frontal plane while retaining its rearward sweep.
+    segments = np.diff([rig.heads[j] for j in chain], axis=0)
+    reach, rise = segments @ outward, segments @ UP
+    current = np.arctan2(rise, reach)
+    desired = np.deg2rad(np.linspace(16., -4., len(segments)))
+    cumulative, spread = 0., {}
+    for j, angle, target, extent in zip(chain, current, desired, np.hypot(reach, rise)):
+        if extent < 1e-6:
+            continue
+        delta = target - angle - cumulative
+        adjust = np.clip(math.atan2(math.sin(delta), math.cos(delta)), -1.18, 1.18)
+        spread[j] = adjust
+        cumulative += adjust
+    return spread
+
+
+def _dragon_limbs(rig, detection, forward, lateral, pressure, rhythm):
+    legs, wings = detection['legs'], detection['wings']
+    if set(legs) != {'front_left', 'front_right', 'hind_left', 'hind_right'}:
+        raise ValueError('Dragon flight requires two front and two hind leg chains.')
+    occupied = {rig.root, *(j for chain in wings.values() for j in chain)}
+    rotations = {}
+    for role, chain in legs.items():
+        if len(chain) < 2 or occupied.intersection(chain) or not rig.influential.intersection(chain[1:]):
+            raise ValueError('Each dragon leg must have a separate, weighted joint chain.')
+        occupied.update(chain)
+        # Front elbows turn back under the chest; hind knees turn forward under the hips.
+        targets = (72., -85., 86.) if role.startswith('front') else (-65., 94., 76.)
+        joints = list(chain)
+        lengths = np.linalg.norm(np.diff([rig.heads[j] for j in joints], axis=0), axis=1)
+        if role.startswith('front') and len(lengths) >= 3 and lengths[0] < .60 * min(lengths[1:3]):
+            # A short shoulder link places the upper arm out on the side of the ribcage.
+            joints = joints[1:]
+        cumulative = 0.
+        for k, (j, end) in enumerate(zip(joints, joints[1:])):
+            segment = rig.heads[end] - rig.heads[j]
+            heading = math.atan2(-segment @ forward, -segment @ UP)
+            delta = math.radians(targets[min(k, 2)]) - heading - cumulative
+            limit = math.radians(75. if k == 0 else 105. if k == 1 else 78.)
+            adjust = float(np.clip(delta, -limit, limit))
+            cumulative += adjust
+            rotations[j] = _rotation(rig, j, lateral, adjust * (.95 + .05 * pressure))
+        paw = chain[-1]
+        if rig.children[paw]:
+            # Let the claws hang naturally under the tucked wrist or ankle.
+            cancel = np.clip(-cumulative, -math.pi/3, math.pi/3)
+            rotations[paw] = _rotation(rig, paw, lateral, cancel * (.95 + .05 * pressure))
+    tail = detection.get('tail') or []
+    if tail and not occupied.intersection(tail) and rig.influential.intersection(tail):
+        for k, j in enumerate(tail[:-1]):
+            station = (k + 1) / len(tail)
+            offset = math.radians(3.5) * np.sin(math.tau * rhythm - 1.8 * station) * pressure
+            rotations[j] = _rotation(rig, j, lateral, offset)
+    return rotations, legs
+
+
+def _flight_solve(rig, detection, times, options):
+    dragon = options['motion'] == 'dragon_flap_glide'
+    wings, forward, lateral, extensions, span = _flight_setup(rig, detection, dragon)
     elapsed = times.astype(float)
     duration = elapsed[-1]
     amplitude = math.tanh(options['amplitude']) / math.tanh(1.)
     sides = [math.copysign(1., along) * lateral for along in extensions]
-    spreads = [_glide_wing_spread(rig, chain, side) for chain, side in zip(wings.values(), sides)]
+    spread_wing = _dragon_spread if dragon else _glide_wing_spread
+    spreads = [spread_wing(rig, chain, side) for chain, side in zip(wings.values(), sides)]
     # A verified pair of hanging wings distinguishes a perched bird from
     # an already airborne rig, whose established motion needs no body fitting.
     pitch, neck = _perched_body_pitch(rig, detection, wings, forward) if all(spreads) else (0., [])
@@ -563,7 +629,7 @@ def _bird_solve(rig, detection, times, options):
             return _in_place_flight(rig, wings, forward, span, .16 * span, flaps, loop_angle, amplitude, rotations, tucked)
         phase = elapsed / duration
     else:
-        flaps = 3 if options['motion'] == 'bird_flap_glide' else 0
+        flaps = 3 if options['motion'] in THREE_WINGBEATS else 0
         glide_start = float(times[int(np.searchsorted(times, .56 * duration))]) if flaps else 0.
         phase = np.clip(elapsed / glide_start, 0., 1.) if flaps else np.zeros(len(times))
         glide = np.clip((elapsed - glide_start) / (duration - glide_start), 0., 1.)
@@ -600,7 +666,10 @@ def _bird_solve(rig, detection, times, options):
 
     # On a perched rest pose, a full tuck can drag the hindquarters with the feet.
     tuck_amount = .45 if all(spreads) and not pitch else 1.
-    leg_tracks, leg_chains = _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure, tuck_amount, pitch)
+    if dragon:
+        leg_tracks, leg_chains = _dragon_limbs(rig, detection, forward, lateral, pressure, rhythm)
+    else:
+        leg_tracks, leg_chains = _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure, tuck_amount, pitch)
     rotations.update(leg_tracks)
     body_pitch = pitch + np.deg2rad(-1.5 + 2.5 * amplitude * pressure)
     rotations[rig.root] = _rotation(rig, rig.root, lateral, body_pitch)
@@ -708,8 +777,8 @@ def _solve(rig, data, binary, options):
         continuous = partial(_continuous, loop=options['motion'] not in ONE_SHOT_MOTIONS)
         rotations, translations, details = gait_solver(rig, walk, times, options, continuous)
         return times, rotations, translations, scales, details
-    if options['motion'] in BIRD_MOTIONS:
-        rotations, translations, details = _bird_solve(rig, _detect_rig(rig, data, binary), times, options)
+    if options['motion'] in FLIGHT_MOTIONS:
+        rotations, translations, details = _flight_solve(rig, _detect_rig(rig, data, binary), times, options)
         return times, rotations, translations, scales, details
     if options['motion'] != 'swim':
         for index, (axis, degrees, offset, lift) in PLANNERS[options['motion']](rig).items():
@@ -832,10 +901,10 @@ def creature_motion_capabilities(source):
                 continuous = partial(_continuous, loop=motion not in ONE_SHOT_MOTIONS)
                 rotations, translations, _ = GAIT_SOLVERS[motion](rig, plan, times, defaults, continuous)
                 animated = rotations.keys() | translations.keys()
-            elif motion in BIRD_MOTIONS:
+            elif motion in FLIGHT_MOTIONS:
                 defaults = _motion_defaults(motion)
                 times = np.linspace(0., defaults['duration_s'], round(defaults['duration_s']*FPS)+1)
-                rotations, translations, _ = _bird_solve(rig, detection, times, defaults)
+                rotations, translations, _ = _flight_solve(rig, detection, times, defaults)
                 animated = rotations.keys() | translations.keys()
             elif motion == 'swim':
                 swimmer = _swimmer(rig)
@@ -858,7 +927,7 @@ def creature_motion_capabilities(source):
             entry['fixed_cycles'] = True
         if motion == 'quadruped_walk_stop':
             entry['limits'] = {'duration_s': [3., LIMITS['duration_s'][1]]}
-        if motion == 'bird_flap_glide':
+        if motion in THREE_WINGBEATS:
             entry['limits'] = {'duration_s': [4., LIMITS['duration_s'][1]]}
         if motion == 'jellyfish_turn':
             entry['limits'] = {'duration_s': [3., LIMITS['duration_s'][1]]}
@@ -926,13 +995,13 @@ def write_creature_clip(source, destination, recipe):
     planted = motion in GAIT_SOLVERS
     locomotion = planted and motion != 'quadruped_alert'
     trot = motion == 'quadruped_trot'
-    bird = motion in BIRD_MOTIONS
-    gliding = bird and motion != 'bird_flight'
+    flight = motion in FLIGHT_MOTIONS
+    gliding = flight and motion != 'bird_flight'
     body_family = BODY_PRESET_FAMILY.get(motion)
     new_motion = bool(body_family) or motion in (ONE_SHOT_MOTIONS | FIXED_CYCLES.keys())
     root_motion = ('forward_and_vertical' if gliding else 'forward' if locomotion else
-                   'looped_vertical_drift' if bird or options['travel_m'] else 'in_place')
-    version = 6 if new_motion else 5 if bird else 4 if trot else 3 if locomotion else 2 if scales else 1
+                   'looped_vertical_drift' if flight or options['travel_m'] else 'in_place')
+    version = 6 if new_motion else 5 if flight else 4 if trot else 3 if locomotion else 2 if scales else 1
     motion_metadata = dict(version=version, recipe=saved_recipe, effective_motion=motion)
     if body_family:
         root_motion = {'jellyfish_pulse': 'in_place', 'jellyfish_turn': 'forward_and_vertical'}.get(motion, 'forward')
@@ -947,9 +1016,11 @@ def write_creature_clip(source, destination, recipe):
         motion_metadata.update(gait='trot', stance_fraction=details['contact_report']['stance_fraction'],
                                diagonal_pairs=details['contact_report']['diagonal_pairs'],
                                suspension_samples=details['contact_report']['suspension_samples'])
-    if bird:
+    if flight:
         motion_metadata.update(flight=details['flight'], root_motion=root_motion,
                                wingspan_m=details['wingspan_m'])
+        if motion == 'dragon_flap_glide':
+            motion_metadata.update(family='dragon', tucked_legs=details['tucked_legs'])
     if gliding:
         motion_metadata.update({key: details[key] for key in ('flap_count', 'glide_start_s', 'glide_duration_s', 'travel_m', 'descent_m')})
     data.setdefault('animations', []).append(dict(name=name, samplers=samplers, channels=channels,

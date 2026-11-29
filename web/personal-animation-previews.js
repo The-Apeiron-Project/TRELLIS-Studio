@@ -21,7 +21,7 @@ export function createPersonalMotionPreviews({landscape=false}={}){
  const v=new THREE.Vector3();
  function landscapeEye(box,center,family){
   const direction={quadruped:[1,.32,.73],serpentine:[1.25,1,.72],jellyfish:[.32,.2,1],
-   fish:[.24,.19,1],hexapod:[.5,.7,1]}[family]||[.6,.24,1];
+   fish:[.24,.19,1],hexapod:[.5,.7,1],dragon:[.9,.38,1]}[family]||[.6,.24,1];
   const eye=new THREE.Vector3(...direction).normalize();
   const right=new THREE.Vector3(0,1,0).cross(eye).normalize(),up=new THREE.Vector3().crossVectors(eye,right);
   const tan=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),padding=family==='bird'?1.32:1.2;
@@ -90,7 +90,7 @@ export function createPersonalMotionPreviews({landscape=false}={}){
     card.model.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(card.model,true),size=box.getSize(new THREE.Vector3()),h=Math.max(size.y,.2);
     card.center=box.getCenter(new THREE.Vector3());card.center.y=box.min.y+h*.52;
     if(landscape)card.eye=landscapeEye(box,card.center,motion.family);
-    else if(motion.family==='bird'){
+    else if(motion.family==='bird'||motion.family==='dragon'){
      const halfFov=THREE.MathUtils.degToRad(camera.fov/2);
      const fitFov=Math.min(halfFov,Math.atan(Math.tan(halfFov)*camera.aspect));
      const radius=box.getBoundingSphere(new THREE.Sphere()).radius;
@@ -99,7 +99,7 @@ export function createPersonalMotionPreviews({landscape=false}={}){
     card.floor=box.min.y-(motion.family==='fish' ? .45*h : .002);
     const rootName=motion.preview_root;
     card.root=rootName?card.model.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(rootName)):null;
-    card.followHeight=motion.id==='jellyfish_turn';
+    card.followHeight=motion.id==='jellyfish_turn'||motion.id==='dragon_flap_glide';
     card.rootStart=card.root?.getWorldPosition(new THREE.Vector3())||new THREE.Vector3();
     card.mixer=new THREE.AnimationMixer(card.model);card.duration=animation.duration;
     card.loop=(motion.loop??animation.userData?.trellis_creature_motion?.loop)!==false;

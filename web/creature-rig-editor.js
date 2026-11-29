@@ -1,4 +1,4 @@
-import {detectedCreatureFamily} from './creature-motions.js?v=animation-tracks';
+import {detectedCreatureFamily} from './creature-motions.js?v=creature-dragon';
 
 export function isCreatureRig(job) {
   return job?.settings?.rig_options?.mode === 'creature' || Boolean(job?.result?.creature_rig);
@@ -18,7 +18,11 @@ const firstMotions = [
     description: 'The trot travels forward with diagonal pairs of paws moving together.'},
   {id: 'bird_flight', label: 'Bird flight', family: 'bird',
     description: 'The bird flaps its wings in place with a slight rise and fall.'},
+  {id: 'dragon_flap_glide', label: 'Dragon flap and glide', family: 'dragon',
+    description: 'The dragon tucks its four legs and beats its wings three times before gliding.'},
 ];
+const anatomyLabels = {bird: 'two wing chains and a usable heading', quadruped: 'four supporting leg chains',
+  dragon: 'four supporting leg chains and two wings'};
 const samePoint = (a, b) => Math.hypot(...a.map((value, axis) => value - b[axis])) < 1e-6;
 
 export function descendants(bones, name) {
@@ -176,7 +180,7 @@ export function createCreatureRigEditor({api, viewer, startJob, isBusy, onVisibi
     const preset = firstMotions.find(item => item.id === motion.value);
     let hint = motion.value === 'none' ? 'Save the rig without adding a motion.' : 'Choose a motion to include with this rig.';
     if (preset) {
-      const required = preset.family === 'bird' ? 'two wing chains and a clear heading' : 'four distinct leg chains';
+      const required = anatomyLabels[preset.family];
       hint = draft?.family?.id === preset.family ? preset.description
         : `This motion requires ${required}. Studio checks the edited skeleton before creating it.`;
     }
@@ -190,8 +194,8 @@ export function createCreatureRigEditor({api, viewer, startJob, isBusy, onVisibi
     familySummary.hidden = !report;
     familySummary.dataset.detected = String(Boolean(family));
     familySummary.querySelector('strong').textContent = family ? `${family.label} detected` : 'Creature type needs review';
-    const anatomy = family?.id === 'bird' ? 'two wing chains and a usable heading' : 'four supporting leg chains';
-    familySummary.querySelector('p').textContent = family ? `The predicted skeleton has ${anatomy}.`
+    const anatomy = anatomyLabels[family?.id];
+    familySummary.querySelector('p').textContent = anatomy ? `The predicted skeleton has ${anatomy}.`
       : report?.reason || 'Review the skeleton and choose a motion for it.';
 
     for (const [index, {id, label}] of firstMotions.entries()) {

@@ -13,3 +13,7 @@ The preview scales the model to metres and uses an untextured material. It retai
 ## Fish and six-legged insect
 
 `fish.glb` and `hexapod.glb` contain original models, materials and rigs made for TRELLIS Studio. The fish demonstrates forward swimming with an articulated tail. The beetle demonstrates a walk with alternating tripod supports. Both animations use the same procedural solvers as the on-model presets.
+
+## Dragon
+
+`dragon.glb` contains Coppercrest, an original four-legged dragon made for TRELLIS Studio. The animated card uses the same three-wingbeat flight preset as the on-model preview.

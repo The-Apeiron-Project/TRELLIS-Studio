@@ -216,6 +216,11 @@ presets pitch the torso forward, stabilize the head and tuck the feet for flight
 These adjustments animate the existing joints. If the tail follows the feet,
 inspect the tail feathers' skin weights on a copy of the model.
 
+`dragon_flap_glide` plays three synchronized wingbeats followed by a forward
+glide. It requires a recognized winged quadruped with four separate weighted
+legs and two articulated wings. The legs fold in flight, and an articulated
+tail follows the beats. Its default duration is five seconds.
+
 On a compatible skinned model, `serpent_straight` and `serpent_slither` travel
 along the ground. `jellyfish_pulse` hovers through a slow bell contraction.
 `jellyfish_turn` plays once, using two pulses to change direction over at least

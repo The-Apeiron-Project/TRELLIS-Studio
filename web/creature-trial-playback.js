@@ -42,7 +42,7 @@ export function creatureTrialRoot(preview, nodes) {
     nodes, preview.root_node);
 }
 
-const travelingPresets = new Set(['quadruped_walk_stop', 'bird_glide', 'bird_flap_glide',
+const travelingPresets = new Set(['quadruped_walk_stop', 'bird_glide', 'bird_flap_glide', 'dragon_flap_glide',
   'serpent_straight', 'serpent_slither', 'jellyfish_turn', 'fish_swim', 'hexapod_walk']);
 
 export function savedCreatureMotionRoot(animation, nodes) {

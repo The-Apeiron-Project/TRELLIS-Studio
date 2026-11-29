@@ -431,6 +431,29 @@ def check_perched_glide(root):
         assert np.count_nonzero(~midstroke[:-1] & midstroke[1:]) == 4
 
 
+def check_dragon_flight(root):
+    src = ROOT/'animations/creature-previews/dragon.glb'
+    target = root/'dragon-flight.glb'
+    options = validate_creature_motion_recipe({'motion': 'dragon_flap_glide'})
+    caps = creature_motion_capabilities(src)
+    assert caps['creature_family']['family'] == 'dragon'
+    assert next(m for m in caps['motions'] if m['id'] == options['motion'])['preview_available']
+    assert not next(m for m in caps['motions'] if m['id'] == 'bird_flap_glide')['available']
+    report = write_creature_clip(src, target, options)
+    assert report['tucked_legs'] == 4 and report['flap_count'] == 3 and report['glide_duration_s'] > 2.
+    preview = preview_creature_clip(src, options, 'test')
+    assert not preview['loop'] and preview['duration_s'] == 5.
+    _, _, tracks = clip_tracks(target)
+    for track in preview['tracks']:
+        values = tracks[track['node'], track['path']]
+        np.testing.assert_array_equal(values.ravel(), track['values'])
+    for chain in report['wing_chains'].values():
+        shoulder = Rotation.from_quat(tracks[chain[0], 'rotation'])
+        down = (shoulder[0].inv() * shoulder).magnitude() > .22
+        assert np.count_nonzero(~down[:-1] & down[1:]) == 3
+        assert not np.any(down[-60:])
+
+
 def main():
     check_hanging_wing_spread()
     for bad in ({'motion': []}, {'motion': 'none'}, {'amplitude': False}, {'amplitude': float('nan')},
@@ -445,6 +468,7 @@ def main():
     with TemporaryDirectory(prefix='trellis-creature-tracks-') as temporary:
         root = Path(temporary)
         check_perched_glide(root)
+        check_dragon_flight(root)
         for motion, kind in [('test', 'serpentine'), ('quadruped', 'quadruped'), ('quadruped_walk', 'quadruped_walk'),
                              ('serpentine', 'serpentine'), ('winged', 'winged'),
                              ('bird_flight', 'bird_flight'), ('swim', 'swim')]:
