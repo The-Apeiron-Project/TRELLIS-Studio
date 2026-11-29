@@ -111,6 +111,7 @@
 !/README.md
 !/tests/
 /tests/*
+!/tests/_support.py
 !/tests/pixal3d_sampling.py
 !/tests/pixal3d_generation.py
 !/tests/queue_retry.py
@@ -268,6 +269,10 @@
 !/animations/creature-previews/bird.glb
 !/animations/creature-previews/jellyfish.glb
 !/animations/creature-previews/serpentine.glb
+!/animations/creature-previews/fish.glb
+!/animations/creature-previews/hexapod.glb
+!/animations/creature-previews/dragon.glb
+!/animations/creature-previews/centaur.glb
 !/animations/creature-previews/NOTICE.md
 !/creature_preset_catalogue.py
 /integrations/*
@@ -422,6 +427,7 @@
 !/tests/generated_animation_runtime.py
 !/tests/generated_bound_motions.py
 !/tests/unimate_runtime.py
+!/tests/unimate_telemetry.py
 !/tests/generated_animation_mcp.py
 !/tests/check_text_encoding.py
 !/docs/MOTION_GENERATION.md
@@ -442,6 +448,7 @@
 !/installer/unimate-manifest.json
 !/installer/requirements-unimate.lock.json
 !/tests/unimate_installer.py
+!/tests/setup_download_tls.py
 !/tests/unimate_windows.ps1
 
 !/gpu_runtime.py
@@ -473,6 +480,14 @@
 !/creature_rig.py
 !/creature_rig_detection.py
 !/quadruped_walk.py
+!/snake_motion.py
+!/jellyfish_motion.py
+!/tests/snake_motion.py
+!/tests/jellyfish_motion.py
+!/fish_motion.py
+!/hexapod_motion.py
+!/tests/fish_motion.py
+!/tests/hexapod_motion.py
 !/creature_motion.py
 !/creature_verification.py
 !/UniRig/apply-creature.py
@@ -491,7 +506,10 @@
 !/creature_motion_edit.py
 !/web/creature-motions.js
 !/web/creature-preset-gallery.js
+!/web/creature-trial-playback.js
+!/tests/creature-trial-playback.mjs
 !/tests/creature_motion_edit.py
+!/tests/creature_preset_catalogue.py
 !/tests/creature_rig_detection.py
 
 # Optional native ComfyUI workflow profiles. Runtimes and weights stay local.
@@ -556,3 +574,4 @@
 !/docs/RELEASE_3.15.2.md
 !/docs/RELEASE_3.15.3.md
 !/docs/RELEASE_3.15.4.md
+!/docs/RELEASE_3.16.0.md

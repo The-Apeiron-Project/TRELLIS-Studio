@@ -48,8 +48,19 @@ LABEL = 'UniMate v3 (local CUDA)'
 FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
+def installation_root(root):
+    """Resolve the administrator-selected Studio installation holding the UniMate component."""
+    override = os.environ.get('TRELLIS_UNIMATE_HOME')
+    if not override:
+        return Path(root)
+    location = Path(override)
+    if not location.is_absolute():
+        raise ValueError('TRELLIS_UNIMATE_HOME must be an absolute Studio installation path.')
+    return location
+
+
 def load_config(root):
-    root = Path(root)
+    root = installation_root(root)
     local = read(root / CONFIG, {})
     if not isinstance(local, dict) or local.get('enabled') is not True or local.get('source_revision') != UPSTREAM:
         raise ValueError('The optional local UniMate runtime is disabled or has not been installed.')
@@ -107,6 +118,7 @@ def fingerprint(path, _size, _mtime_ns):
 
 
 def verify_models(root):
+    root = installation_root(root)
     for relative, (_, expected) in MODEL_FILES.items():
         path = root / relative
         stat = path.stat()
@@ -196,6 +208,7 @@ def generate(root, folder):
             message = {'busy': 'Another UniMate job is using the local GPU.',
                        'headroom': 'There is not enough free GPU memory for UniMate.',
                        'board_limit': 'UniMate stopped at the configured 12 GiB GPU limit.',
+                       'telemetry': 'UniMate stopped because fresh GPU memory readings were unavailable.',
                        'cancelled': 'The UniMate job was cancelled.',
                        'timeout': 'UniMate exceeded its time limit.',
                        'shape': 'The prepared skeleton does not match the original rig.'}.get(reason)

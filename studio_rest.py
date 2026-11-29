@@ -340,6 +340,12 @@ def install(app,g):
     def creature_motion_options(identifier: Identifier):
         return g['creature_motion_options'](identifier)
 
+    @router.post('/models/{identifier}/creature-motions/preview', tags=['Animation'],
+                 summary='Try procedural motion tracks on the current model without saving a clip')
+    async def preview_creature_motion(identifier: Identifier, data: CreatureMotion):
+        return await legacy('POST', f'/api/jobs/{identifier}/creature-motions/preview',
+                            data.model_dump(exclude_none=True))
+
     @router.post('/models/{identifier}/creature-motions', tags=['Animation'], status_code=202,
                  response_model=AnimationAccepted, response_model_exclude_none=True,
                  summary='Add a procedural animation to the existing rig')

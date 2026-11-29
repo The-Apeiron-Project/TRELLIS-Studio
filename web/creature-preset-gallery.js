@@ -1,5 +1,5 @@
 import {icon} from './card-menu.js?v=2.6.1';
-import {createPersonalMotionPreviews} from './personal-animation-previews.js?v=creature-presets';
+import {createPersonalMotionPreviews} from './personal-animation-previews.js?v=creature-centaur';
 
 export function createCreaturePresetGallery({api, usePreset, openSettings}) {
   const $ = id => document.getElementById(id);
@@ -7,7 +7,8 @@ export function createCreaturePresetGallery({api, usePreset, openSettings}) {
   const retry = $('creaturePresetGalleryRetry'), settings = $('creaturePresetOpenSettings');
   const cards = new Map();
   let presets = null, previews = null, loading = false, visible = false;
-  let compatible = new Set(), canUse = false;
+  let capabilities = new Map(), canUse = false, canPreview = false;
+  let modelId = null, suggestedFamily = '', manualFilter = false;
 
   function text(tag, className, content) {
     const element = document.createElement(tag);
@@ -22,15 +23,17 @@ export function createCreaturePresetGallery({api, usePreset, openSettings}) {
     const preview = text('div', 'motion-preview personal-motion-preview creature-preset-preview', '');
     const heading = text('h3', '', preset.name);
     const duration = Number(preset.duration_s);
-    const label = [preset.family_label, duration > 0 ? `${duration.toLocaleString('en-US')} s` : null].filter(Boolean).join(' · ');
+    const label = [preset.family_label, duration > 0 ? `${duration.toLocaleString('en-US')} s` : null,
+      preset.loop === false ? 'Plays once' : null].filter(Boolean).join(' · ');
     const details = text('div', 'creature-preset-details', '');
     details.append(heading, text('span', 'creature-preset-meta', label), text('p', '', preset.description || ''));
-    const use = text('button', 'secondary creature-preset-use', 'Use preset');
+    const use = text('button', 'secondary creature-preset-use', '');
+    const useLabel = text('span', '', 'Use preset');
+    const reason = text('p', 'creature-preset-reason', '');
     use.type = 'button';
-    use.setAttribute('aria-label', `Use preset: ${preset.name}`);
-    use.prepend(icon('motion'));
-    use.onclick = () => usePreset(preset.id);
-    card.append(preview, details, use);
+    use.append(icon('motion'), useLabel);
+    use.onclick = () => usePreset(preset.id, use);
+    card.append(preview, details, use, reason);
     host.append(card);
     let release;
     if (preset.preview_url) {
@@ -39,14 +42,23 @@ export function createCreaturePresetGallery({api, usePreset, openSettings}) {
     } else {
       preview.dataset.error = 'Preview unavailable';
     }
-    cards.set(preset.id, {card, use, release});
+    cards.set(preset.id, {card, preset, use, useLabel, reason, release});
   }
 
   function updateActions() {
-    for (const [id, {use}] of cards) {
-      const supported = compatible.has(id);
+    for (const [id, {preset, use, useLabel, reason}] of cards) {
+      const motion = capabilities.get(id);
+      const tryOnModel = motion?.canTry;
+      const supported = tryOnModel || motion?.canSave;
+      const label = tryOnModel ? 'Try on my model' : 'Use preset';
       use.hidden = !supported;
-      use.disabled = !canUse;
+      use.disabled = tryOnModel ? !canPreview || motion.currentTrial : !canUse;
+      useLabel.textContent = label;
+      use.setAttribute('aria-label', `${label}: ${preset.name}`);
+      use.querySelector('use').setAttribute('href', `/web/icons.svg#${tryOnModel ? 'play' : 'motion'}`);
+      reason.hidden = !capabilities.size || supported;
+      reason.textContent = reason.hidden ? '' : preset.family_label
+        ? `Requires a compatible ${preset.family_label.toLowerCase()} rig.` : 'Requires a compatible rig.';
     }
   }
 
@@ -65,6 +77,14 @@ export function createCreaturePresetGallery({api, usePreset, openSettings}) {
     updateActions();
   }
 
+  function applySuggestedFilter() {
+    if (!presets || manualFilter) return false;
+    const value = [...filter.options].some(option => option.value === suggestedFamily) ? suggestedFamily : '';
+    if (filter.value === value) return false;
+    filter.value = value;
+    return true;
+  }
+
   async function load() {
     if (loading) return;
     loading = true;
@@ -78,6 +98,7 @@ export function createCreaturePresetGallery({api, usePreset, openSettings}) {
       filter.replaceChildren(new Option('All types', ''), ...[...families].map(([family, label]) => new Option(label, family)));
       filter.disabled = !families.size;
       status.textContent = presets.length ? '' : 'No preset previews are available.';
+      applySuggestedFilter();
       render();
     } catch {
       status.textContent = 'Preset previews could not be loaded.';
@@ -87,7 +108,7 @@ export function createCreaturePresetGallery({api, usePreset, openSettings}) {
     }
   }
 
-  filter.onchange = render;
+  filter.onchange = () => {manualFilter = true;render();};
   retry.onclick = load;
   settings.onclick = openSettings;
 
@@ -98,11 +119,18 @@ export function createCreaturePresetGallery({api, usePreset, openSettings}) {
       previews?.setActive(visible);
       if (opened && !presets) void load();
     },
-    updateTarget({motions, ready, showSettings}) {
-      compatible = new Set(motions.filter(motion => motion.available).map(motion => motion.id));
+    updateTarget({id, family, motions, ready, previewReady, showSettings}) {
+      if (modelId !== id) {
+        modelId = id;
+        manualFilter = false;
+      }
+      suggestedFamily = family;
+      capabilities = new Map(motions.map(motion => [motion.id, motion]));
       canUse = ready;
+      canPreview = previewReady;
       settings.hidden = !showSettings;
-      updateActions();
+      if (applySuggestedFilter()) render();
+      else updateActions();
     },
   };
 }

@@ -25,7 +25,8 @@ treat a SHA-256 checksum as an Authenticode signature.
    The installer asks for applicable model licences and tests the GPU packages
    before the corresponding model downloads. If a component fails, use
    **Repair or resume components** in the Start menu. See
-   `logs/component-setup.log` for the failing step.
+   `logs/component-setup.log` for the failing step. For certificate errors, see
+   [Download certificate errors](#download-certificate-errors).
    **TOPOS face refinement** adds portrait-based face reconstruction to **Prepare**.
    Selecting it includes the TRELLIS.2 GPU runtime and downloads 3.49 GB of geometry
    weights plus the shared face detector. Both editions use the same option.
@@ -200,6 +201,24 @@ files. To resume a download or retry a verification, open **Repair or resume
 components** from the Start menu. Consult `logs/component-setup.log` for the
 failed stage. See [Native profiles](NATIVE_PROFILES.md) for storage and advanced
 configuration.
+
+## Download certificate errors
+
+When Python reports a certificate validation error for a pinned component
+download, Setup can retry through Windows' system curl and its Schannel
+certificate validation. The retry uses HTTPS and still checks the pinned size
+and SHA-256 before accepting the file. This fallback is available in Windows
+Setup 3.16.0 and later.
+
+If certificate validation still fails, check the Windows date and time and
+install outstanding Windows updates. On a managed network, ask your network
+administrator to check the proxy's certificate chain. Once the connection works,
+open **Repair or resume components** from the Start menu. Leave verified
+downloads and `.part` files in place so Setup can reuse or resume them.
+
+If you report the problem, include the failed asset, its download host and the
+relevant lines from `logs/component-setup.log` in the installation folder.
+Redact credentials, signed URL query strings and private paths first.
 
 ## Build and qualify
 

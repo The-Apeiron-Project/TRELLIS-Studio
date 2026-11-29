@@ -9,7 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from creature_rig_detection import detect_creature_draft, detect_creature_glb
+from creature_rig_detection import detect_creature_draft, detect_creature_glb, normalize_predicted_wings
 
 
 def bone(name, parent, x, y, z):
@@ -84,7 +84,164 @@ def as_document(bones, *, rotate_deg=0, scale=1., translate=None):
                 scenes=[dict(nodes=[0])])
 
 
+def perched_bird(*, reverse_toe=False, hooked=True):
+    bones = [bone('j0', None, 0., .42, -.03), bone('j1', 'j0', 0., .71, .10)]
+    def chain(parent, poses):
+        result = []
+        for xyz in poses:
+            result.append(len(bones))
+            name = f'j{len(bones)}'
+            bones.append(bone(name, parent, *xyz))
+            parent = name
+        return result
+
+    chain('j1', [(0., .82, .12), (0., .95, .18), (0., .88 if hooked else .97, .26)])
+    wings = {}
+    for sign, side in ((1, 'left'), (-1, 'right')):
+        wings[side] = chain('j1', [(sign*x, y, z) for x, y, z in (
+            (.09, .73, .08), (.28, .82, .08), (.49, .63, .05), (.52, .32, .01))])
+        toe_z = -.18 if reverse_toe and sign < 0 else .10
+        chain('j0', [(sign*.12, .41, -.03), (sign*.14, .25, -.08), (sign*.13, .06, -.04),
+                     (sign*.13, .04, .02), (sign*.13, .04, toe_z)])
+    return bones, wings
+
+
 class CreatureRigDetectionTest(unittest.TestCase):
+    def centaur(self, *, forelegs=True):
+        bones = [bone('root', None, 0., .95, -.43), bone('withers', 'root', 0., .98, .50),
+                 bone('waist', 'withers', 0., 1.19, .50), bone('chest', 'waist', 0., 1.48, .50),
+                 bone('neck', 'chest', 0., 1.64, .50), bone('skull', 'neck', 0., 1.84, .50)]
+        for sign, side in ((1, 'left'), (-1, 'right')):
+            chains = [(side, 'chest', ((.17, 1.59, .50), (.31, 1.38, .52), (.45, 1.18, .55))),
+                      (side + 'hind', 'root', ((.19, .90, -.45), (.20, .52, -.51), (.20, .06, -.50)))]
+            if forelegs:
+                chains.append((side + 'fore', 'withers', ((.18, .90, .50), (.17, .49, .48), (.17, .06, .50))))
+            for tag, parent, positions in chains:
+                for i, (x, y, z) in enumerate(positions):
+                    name = f'{tag}_{i}'
+                    bones.append(bone(name, parent, sign * x, y, z))
+                    parent = name
+        return bones
+
+    def test_centaur_uses_bust_head_and_arms_on_the_front_axle(self):
+        bones = self.centaur()
+        document = as_document(bones, rotate_deg=42, scale=.3, translate=[2., .7, -3.])
+        for node in document['nodes']:
+            node['name'] = ''
+        family = detect_creature_glb(document)
+        self.assertEqual(family['family'], 'centaur')
+        self.assertEqual(family['head'], 6)
+        self.assertEqual(family['torso'], [3, 4, 5])
+        self.assertEqual(set(family['arms']), {'left', 'right'})
+        self.assertTrue(all(len(p) == 3 for p in family['legs'].values()))
+        np.testing.assert_allclose(family['forward'], [math.sin(math.radians(42)), 0., math.cos(math.radians(42))])
+
+    def test_centaur_with_level_outstretched_arms_keeps_its_four_hoof_chains(self):
+        bones = self.centaur()
+        for entry in bones:
+            if entry['name'].split('_')[0] in ('left', 'right'):
+                entry['head'][1] = 1.59
+        family = detect_creature_draft(bones)
+        self.assertEqual(family['family'], 'centaur')
+        self.assertEqual(len(family['legs']), 4)
+
+    def test_two_supports_need_four_separate_grounded_mesh_columns(self):
+        from unittest.mock import patch
+        from creature_rig_detection import complete_predicted_centaur
+        raw = self.centaur(forelegs=False)
+        def column(x, z):
+            return [(x + .046 * math.cos(theta), y, z + .048 * math.sin(theta))
+                    for y in np.linspace(0, .94, 65) for theta in np.linspace(0, 2 * math.pi, 18, endpoint=False)]
+        base = column(.20,-.50) + column(-.20,-.50) + [(0.,1.90,.50)]
+        four = base + column(.17,.50) + column(-.17,.50)
+        skirt = base + [(x,y,.50) for x in np.linspace(-.35,.35,51) for y in np.linspace(0,.8,25)]
+        for points, fitted in ((four, True), (base, False), (skirt, False),
+                               (base + column(0.,-.95), False), (four + column(0.,-.95), False)):
+            with self.subTest(point_count=len(points)), patch('creature_rig_detection._surface_positions', return_value=np.array(points)):
+                result = complete_predicted_centaur(raw, None)
+                if fitted:
+                    self.assertEqual(detect_creature_draft(result)['family'], 'centaur')
+                    self.assertEqual(len(result), len(raw) + 8)
+                else:
+                    self.assertIs(result, raw)
+        quadruped, _ = stand()
+        self.assertIs(complete_predicted_centaur(quadruped, None), quadruped)
+        human = self.centaur(forelegs=False)
+        for entry in human:
+            if entry['name'].endswith(('hind_0','hind_1','hind_2')) or entry['name'] == 'root':
+                entry['head'][2] += 1.
+        with patch('creature_rig_detection._surface_positions', return_value=np.array(four)):
+            self.assertIs(complete_predicted_centaur(human, None), human)
+
+
+    def dragon(self, duplicated=False):
+        bones, legs = stand()
+        def chain(points):
+            path, parent = [], 'root'
+            for xyz in points:
+                path.append(len(bones))
+                name = f'joint_{len(bones)}'
+                bones.append(bone(name, parent, *xyz))
+                parent = name
+            return path
+        left = [(.18, 1.08, .17), (.58, 1.13, .16), (.84, 1.25, .12), (1.30, 1.17, -.10)]
+        wings = {'left': chain(left), 'right': chain([(-x,y,z) for x,y,z in left])}
+        # The curved terminal tail enters the floor band and resembles a fifth support.
+        tail = chain([(0., .92, -.52), (.12, .70, -.90), (.40, .45, -1.32), (.74, .12, -1.18)])
+        if duplicated:
+            chain([(x+.015, y, z+.01) for x,y,z in left])
+        return bones, wings, legs, tail
+
+    def test_six_limb_dragon_keeps_tail_out_of_floor_contacts(self):
+        bones, wings, legs, tail = self.dragon()
+        actual = detect_creature_draft(bones)
+        self.assertEqual((actual['family'], actual['legs'], actual['wings'], actual['tail']),
+                         ('dragon', legs, wings, tail))
+        document = as_document(bones, rotate_deg=38, scale=.4, translate=[2., 1., -3.])
+        glb = detect_creature_glb(document)
+        self.assertEqual(glb['family'], 'dragon')
+        self.assertEqual(glb['tail'], [j+1 for j in tail])
+        self.assertEqual(glb['legs'], {k:[j+1 for j in v] for k,v in legs.items()})
+        self.assertEqual(glb['wings'], {k:[j+1 for j in v] for k,v in wings.items()})
+        np.testing.assert_allclose(glb['forward'], [math.sin(math.radians(38)),0.,math.cos(math.radians(38))])
+
+    def test_only_overlapping_predicted_chain_is_removed_before_skinning(self):
+        bones, wings, _, _ = self.dragon(duplicated=True)
+        self.assertEqual(detect_creature_draft(bones)['status'], 'ambiguous')
+        fit, report = normalize_predicted_wings(bones)
+        self.assertEqual(fit, bones[:-4])
+        self.assertEqual(report['wings'], wings)
+        self.assertEqual(report['evidence']['duplicate_wing_bones_removed'], 4)
+        self.assertIs(normalize_predicted_wings(fit)[0], fit)
+        for entry in bones[-4:]:
+            entry['head'][2] -= .28
+        self.assertIs(normalize_predicted_wings(bones)[0], bones)
+        self.assertNotEqual(detect_creature_draft(bones)['family'], 'dragon')
+
+    def test_hybrid_with_hands_has_no_dragon_wing_preset(self):
+        bones, wings, _, _ = self.dragon()
+        for side, path in wings.items():
+            bones[path[-1]]['name'] = f'{side}_hand'
+        self.assertNotEqual(detect_creature_draft(bones)['family'], 'dragon')
+
+    def test_perched_bird_keeps_drooping_wings_and_direction_on_an_unnamed_rig(self):
+        bones, wings = perched_bird()
+        draft = detect_creature_draft(bones)
+        self.assertEqual(draft['family'], 'bird')
+        self.assertEqual(draft['wings'], wings)
+        np.testing.assert_allclose(draft['forward'], [0., 0., 1.])
+        glb = as_document(bones, rotate_deg=65, scale=.34, translate=[1., -2., 3.])
+        detected = detect_creature_glb(glb)
+        self.assertEqual(detected['family'], 'bird')
+        self.assertEqual(detected['wings'], {side: [j+1 for j in chain] for side, chain in wings.items()})
+        np.testing.assert_allclose(detected['forward'], [math.sin(math.radians(65)), 0., math.cos(math.radians(65))])
+
+    def test_perched_bird_needs_agreement_between_head_and_both_feet(self):
+        for options in ({'reverse_toe': True}, {'hooked': False}):
+            with self.subTest(options=options):
+                bones, _ = perched_bird(**options)
+                self.assertNotEqual(detect_creature_draft(bones)['family'], 'bird')
+
     def test_generic_quadruped_four_roles_and_signed_axis(self):
         bones, expected = stand()
         result = detect_creature_draft(bones)

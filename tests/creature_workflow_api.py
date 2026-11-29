@@ -119,6 +119,26 @@ def run():
             assert (source / 'model.glb').read_bytes() == glb()
             assert rows()[identifier]['credit_cost'] == rows()[identifier]['reserve_bytes'] == 0
             call(base, 'POST', rest + '/rig-complete', 409, owner, json=edit)
+
+        # Preview uses the owner's existing model even when a new job would exceed quota.
+        bird = (Path(__file__).resolve().parents[1] / 'animations/creature-previews/bird.glb').read_bytes()
+        model = workspace.outputs / identifier / 'model.glb'
+        model.write_bytes(bird)
+        settings = call(base, 'GET', rest + '/creature-motions', client=owner).json()
+        recipe = dict(revision=settings['revision'], motion='bird_glide')
+        store.update_user(admin['id'], users[0]['id'], dict(disk_limit_bytes=96 * MIB))
+        previous_jobs = rows()
+        for prefix in (route, rest):
+            endpoint = prefix + '/creature-motions/preview'
+            trial = call(base, 'POST', endpoint, client=owner, json=recipe)
+            clip = trial.json()
+            assert clip['loop'] and clip['motion'] == recipe['motion'] and clip['revision'] == recipe['revision']
+            assert any(t['node'] == clip['root_node'] and t['path'] == 'translation' for t in clip['tracks'])
+            assert 'no-store' in trial.headers['Cache-Control']
+            call(base, 'POST', endpoint, 404, other, json=recipe)
+            call(base, 'POST', endpoint, 409, owner, json={**recipe, 'revision': '0'})
+            call(base, 'POST', endpoint, 422, owner, json={**recipe, 'motion': 'quadruped_walk_stop'})
+        assert rows() == previous_jobs and model.read_bytes() == bird
     print('PASS: creature ownership, immutable source, stale drafts, quota rollback and same-ID retry')
 
 

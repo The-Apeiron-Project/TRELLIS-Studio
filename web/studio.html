@@ -12,7 +12,7 @@
 <script type="importmap">{"imports":{"three":"/vendor/build/three.module.js","three/addons/":"/vendor/examples/jsm/"}}</script>
 <script type="module" src="/web/release-notification.js?v=1"></script>
 <link rel="stylesheet" href="/web/rig-refinement.css?v=3">
-<link rel="stylesheet" href="/web/animation-studio.css?v=creature-presets"><link rel="stylesheet" href="/web/details.css?v=studio-visual-refresh"><link rel="stylesheet" href="/web/studio-tools.css?v=3.9.0"><link rel="stylesheet" href="/web/lighting.css?v=studio-timing"><link rel="stylesheet" href="/web/workbench.css?v=board-retexture"><link rel="stylesheet" href="/web/face-refine.css?v=face-refine"><link rel="stylesheet" href="/web/personal-animation.css?v=creature-presets"><link rel="stylesheet" href="/web/texture-projection.css?v=3.9.0">
+<link rel="stylesheet" href="/web/animation-studio.css?v=creature-fish-insect"><link rel="stylesheet" href="/web/details.css?v=studio-visual-refresh"><link rel="stylesheet" href="/web/studio-tools.css?v=3.9.0"><link rel="stylesheet" href="/web/lighting.css?v=studio-timing"><link rel="stylesheet" href="/web/workbench.css?v=board-retexture"><link rel="stylesheet" href="/web/face-refine.css?v=face-refine"><link rel="stylesheet" href="/web/personal-animation.css?v=creature-presets"><link rel="stylesheet" href="/web/texture-projection.css?v=3.9.0">
 <link rel="stylesheet" href="/web/studio-panels.css?v=studio-timing">
 <link rel="stylesheet" href="/web/studio-shell.css?v=studio-visual-refresh">
 </head><body>
@@ -334,12 +334,13 @@
     <label class="field">Motion preset<select id="creatureMotionKind" aria-describedby="creatureMotionDescription creatureMotionReason creatureMotionGroundHint"></select></label>
     <p id="creatureMotionDescription" class="hint"></p>
     <p id="creatureMotionReason" class="hint creature-motion-reason" hidden></p>
-    <p id="creatureMotionGroundHint" class="hint" hidden>Use the floor grid during playback to check where each paw plants.</p>
+    <p id="creatureMotionGroundHint" class="hint" hidden>Use the floor grid during playback to check each footfall.</p>
     <label class="field">Clip name<input id="creatureMotionName" name="name" maxlength="80" placeholder="Automatic name"></label>
-    <div class="two-fields">
-     <label class="field">Duration (s)<input name="duration_s" type="number" min="2" max="12" step="any" value="4" required></label>
-     <label class="field">Cycles<input name="cycles" type="number" min="1" max="4" step="1" value="2" required></label>
+    <div id="creatureMotionTiming" class="two-fields">
+     <label class="field">Duration (s)<input name="duration_s" type="number" min="2" max="12" step="any" value="4" aria-describedby="creatureMotionTimingHint" required></label>
+     <label id="creatureMotionCyclesField" class="field">Cycles<input name="cycles" type="number" min="1" max="4" step="1" value="2" required></label>
     </div>
+    <p id="creatureMotionTimingHint" class="hint" hidden></p>
     <label class="field">Amplitude (×)<input name="amplitude" type="number" min="0.1" max="2" step="any" value="1" required></label>
     <fieldset id="creatureMotionSwimFields" class="creature-motion-swim" hidden disabled>
      <legend>Swim settings</legend>
@@ -360,6 +361,13 @@
 <div id="notice" role="status" aria-live="polite"></div>
 </aside>
 <main class="workspace" id="workspace">
+<section id="creatureMotionTrial" class="creature-motion-trial" aria-label="Motion preview" hidden>
+ <div class="creature-trial-copy"><strong id="creatureTrialName"></strong><p id="creatureTrialStatus" role="status"></p></div>
+ <div class="creature-trial-actions">
+  <button id="creatureTrialCancel" type="button" class="secondary">Cancel preview</button>
+  <button id="creatureTrialAdd" type="button" class="primary" disabled hidden>Add to model</button>
+ </div>
+</section>
 <div class="workspace-head"><div><span class="eyebrow">MODEL PREVIEW</span><h2 id="modelTitle">Your next model</h2><button type="button" id="faceSource" hidden></button></div><button id="toggleCollection" type="button" class="quiet" aria-pressed="true" aria-label="Show or hide the collection"><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#folder"/></svg><span>Collection</span></button><div class="select-wrap"><label for="librarySelect">Open a model</label><select id="librarySelect"><option value="">Choose from the library…</option></select></div></div>
 <div class="view-tabs"><button id="view3d" class="active"><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#cube"/></svg>3D preview</button><button id="viewTextures"><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#layers"/></svg>Textures & UV</button><button id="compareModel" class="workspace-tool" type="button" disabled><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#compare"/></svg>Compare</button><button id="diagnoseModel" class="workspace-tool" type="button" disabled><svg class="ui-icon" aria-hidden="true"><use href="/web/icons.svg#shield"/></svg>Diagnostics</button><span class="engine" id="engineLabel">TRELLIS.2</span></div>
 <section id="materialPreviewPanel" aria-label="Material settings" hidden>
@@ -416,7 +424,7 @@
 </dialog>
 <dialog id="imageDialog"><button class="dialog-close" id="closeImage">Close ×</button><img id="largeImage" alt="Full-size texture or UV layout"></dialog>
 <footer><span>TRELLIS STUDIO</span><span>Reference → generation → review → Blender</span><span>UV & PBR · local compute</span></footer>
-<script type="module" src="/web/studio.js?v=projection-framing-creature-presets"></script><script type="module" src="/web/validation-en.js?v=3.4.0"></script>
+<script type="module" src="/web/studio.js?v=creature-centaur"></script><script type="module" src="/web/validation-en.js?v=3.4.0"></script>
 <div id="refinishDialog" class="refinish-popover" popover="auto" role="dialog" aria-labelledby="refinishTitle">
 <form id="refinishForm">
   <header class="refinish-head">

@@ -602,6 +602,9 @@ def app_for(data, public_url, setup_token=None, on_setup=None):
             raise HTTPException(409, 'Motion workshop edits are available in the desktop edition.')
         workspace = await runtime.workspace(user['id'])
         scoped = ScopedResponse(workspace.studio.app, request)
+        if request.method == 'POST' and re.fullmatch(r'(jobs|v1/models)/[a-f0-9]{32}/creature-motions/preview', path):
+            # Preview only computes tracks for this account's model. It creates no job or files.
+            return scoped
         writes_inspection = request.method == 'GET' and re.fullmatch(r'(jobs/[a-f0-9]{32}/(inspect|diagnostics)|v1/models/[a-f0-9]{32}/diagnostics)', path)
         if not writes_inspection and request.method not in UNSAFE:
             published = re.fullmatch(r'(v1/)?(jobs|models|exports)/([a-f0-9]{32})/(files/(model\.(glb|stl|blend)|Unity\.zip)|download)', path)

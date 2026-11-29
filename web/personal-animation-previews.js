@@ -20,7 +20,8 @@ export function createPersonalMotionPreviews({landscape=false}={}){
  const observer=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){pending.get(entry.target)?.();pending.delete(entry.target);observer.unobserve(entry.target);}},{rootMargin:'120px'});
  const v=new THREE.Vector3();
  function landscapeEye(box,center,family){
-  const direction={quadruped:[1,.32,.73],serpentine:[1.25,1,.72],jellyfish:[.32,.2,1]}[family]||[.6,.24,1];
+  const direction={quadruped:[1,.32,.73],serpentine:[1.25,1,.72],jellyfish:[.32,.2,1],
+   fish:[.24,.19,1],hexapod:[.5,.7,1],dragon:[.9,.38,1],centaur:[1,.21,.62]}[family]||[.6,.24,1];
   const eye=new THREE.Vector3(...direction).normalize();
   const right=new THREE.Vector3(0,1,0).cross(eye).normalize(),up=new THREE.Vector3().crossVectors(eye,right);
   const tan=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),padding=family==='bird'?1.32:1.2;
@@ -35,11 +36,18 @@ export function createPersonalMotionPreviews({landscape=false}={}){
  }
  function draw(card,time){
   if(!card.model||!card.context)return;
-  scene.add(card.model);card.mixer.setTime(time%Math.max(card.duration,.001));card.model.updateMatrixWorld(true);
+  card.elapsed=card.loop ? time%Math.max(card.duration,.001) : Math.min(time,card.duration);
+  if(!card.loop)card.action.paused=false;
+  scene.add(card.model);card.mixer.setTime(card.elapsed);card.model.updateMatrixWorld(true);
   const center=card.center.clone();
-  if(card.root){card.root.getWorldPosition(v);center.x+=v.x-card.rootStart.x;center.z+=v.z-card.rootStart.z;}
+  if(card.root){
+   card.root.getWorldPosition(v).sub(card.rootStart);
+   if(!card.followHeight)v.y=0;
+   center.add(v);
+  }
   grid.position.y=card.floor;camera.position.copy(center).add(card.eye);camera.lookAt(center);renderer.render(scene,camera);
   card.context.clearRect(0,0,width,height);card.context.drawImage(renderer.domElement,0,0);scene.remove(card.model);
+  if(!card.loop&&card.elapsed>=card.duration){card.playing=false;card.paused=true;card.updateToggle();}
  }
  function tick(now){
   raf=0;if(!active||document.hidden||!cards.size)return;
@@ -60,10 +68,20 @@ export function createPersonalMotionPreviews({landscape=false}={}){
    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;canvas.setAttribute('role','img');canvas.setAttribute('aria-label',`Animation preview: ${motion.name}`);
    const toggle=document.createElement('button');toggle.type='button';toggle.className='personal-preview-toggle';toggle.append(icon('play'),document.createTextNode('Play'));toggle.setAttribute('aria-label',`Play preview: ${motion.name}`);toggle.setAttribute('aria-pressed','false');toggle.disabled=true;
    container.append(canvas,toggle);container.dataset.loading='true';
-   const card={container,canvas,context:canvas.getContext('2d'),url:motion.preview_url,playing:false,paused:false,hover:false,started:performance.now()};cards.add(card);
+   const card={container,canvas,context:canvas.getContext('2d'),url:motion.preview_url,playing:false,paused:false,hover:false,elapsed:0,started:performance.now()};cards.add(card);
+   card.updateToggle=()=>{
+    const label=card.playing?'Pause':!card.loop&&card.elapsed>=card.duration?'Replay':'Play';
+    toggle.replaceChildren(icon(card.playing?'pause':'play'),document.createTextNode(label));
+    toggle.setAttribute('aria-label',`${label} preview: ${motion.name}`);
+    toggle.setAttribute('aria-pressed',String(card.playing));
+   };
    const setHover=hover=>{card.hover=hover;if(hover&&!card.playing){card.paused=false;card.started=performance.now();}schedule();};
    container.onpointerenter=()=>setHover(true);container.onpointerleave=()=>setHover(false);
-   toggle.onclick=()=>{card.playing=!card.playing;card.paused=!card.playing;card.started=performance.now();toggle.replaceChildren(icon(card.playing?'pause':'play'),document.createTextNode(card.playing?'Pause':'Play'));toggle.setAttribute('aria-label',`${card.playing?'Pause':'Play'} preview: ${motion.name}`);toggle.setAttribute('aria-pressed',String(card.playing));schedule();};
+   toggle.onclick=()=>{
+    card.playing=!card.playing;card.paused=!card.playing;
+    if(!card.loop&&card.elapsed>=card.duration)card.elapsed=0;
+    card.started=performance.now()-card.elapsed*1000;card.updateToggle();schedule();
+   };
    const startLoad=()=>load(card.url).then(gltf=>{
     if(!cards.has(card))return;
     const animation=gltf.animations.find(clip=>clip.name===motion.clip_name);
@@ -72,16 +90,22 @@ export function createPersonalMotionPreviews({landscape=false}={}){
     card.model.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(card.model,true),size=box.getSize(new THREE.Vector3()),h=Math.max(size.y,.2);
     card.center=box.getCenter(new THREE.Vector3());card.center.y=box.min.y+h*.52;
     if(landscape)card.eye=landscapeEye(box,card.center,motion.family);
-    else if(motion.family==='bird'){
+    else if(motion.family==='bird'||motion.family==='dragon'){
      const halfFov=THREE.MathUtils.degToRad(camera.fov/2);
      const fitFov=Math.min(halfFov,Math.atan(Math.tan(halfFov)*camera.aspect));
      const radius=box.getBoundingSphere(new THREE.Sphere()).radius;
      card.eye=new THREE.Vector3(.6,.24,1).setLength(1.12*radius/Math.sin(fitFov));
     }else card.eye=new THREE.Vector3(h*.9,h*.28,h*1.95);
-    card.floor=box.min.y-.002;
-    card.root=motion.preview_root?card.model.getObjectByName(motion.preview_root):null;
+    card.floor=box.min.y-(motion.family==='fish' ? .45*h : .002);
+    const rootName=motion.preview_root;
+    card.root=rootName?card.model.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(rootName)):null;
+    card.followHeight=motion.id==='jellyfish_turn'||motion.id==='dragon_flap_glide';
     card.rootStart=card.root?.getWorldPosition(new THREE.Vector3())||new THREE.Vector3();
-    card.mixer=new THREE.AnimationMixer(card.model);card.mixer.clipAction(animation).play();card.duration=animation.duration;
+    card.mixer=new THREE.AnimationMixer(card.model);card.duration=animation.duration;
+    card.loop=(motion.loop??animation.userData?.trellis_creature_motion?.loop)!==false;
+    card.action=card.mixer.clipAction(animation);
+    if(!card.loop){card.action.setLoop(THREE.LoopOnce,1);card.action.clampWhenFinished=true;}
+    card.action.play();
     delete container.dataset.loading;toggle.disabled=false;draw(card,0);schedule();
    }).catch(()=>{if(cards.has(card)){delete container.dataset.loading;container.dataset.error='Preview unavailable';toggle.hidden=true;}});
    pending.set(container,startLoad);observer.observe(container);
