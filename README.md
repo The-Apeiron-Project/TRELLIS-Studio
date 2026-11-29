@@ -1,9 +1,11 @@
 <p align="center"><img src="web/trellis-mark.svg" width="64" alt=""></p>
 <h1 align="center">TRELLIS Studio</h1>
 <p align="center"><strong>Turn reference images into 3D assets on your own machine.</strong></p>
-<p align="center"><a href="https://github.com/yoslo59/TRELLIS-Studio/releases/latest"><strong>Download Windows Setup</strong></a> · <a href="docs/WINDOWS_SETUP.md">Setup guide</a> · <a href="#30-second-demo">Watch the demo</a> · <a href="https://github.com/sponsors/yoslo59"><strong>Sponsor development</strong></a></p>
+<p align="center"><a href="https://github.com/yoslo59/TRELLIS-Studio/releases/latest"><strong>Download Windows Setup</strong></a> · <a href="docs/WINDOWS_SETUP.md">Setup guide</a> · <a href="#30-second-demo">Watch the demo</a></p>
 
-<p align="center">Help keep TRELLIS Studio free and fund GPU test hardware.</p>
+<p align="center">
+  <a href="https://github.com/sponsors/yoslo59"><img src="docs/sponsor-button.png" width="320" alt="Sponsor development and help keep TRELLIS Studio free"></a>
+</p>
 
 ![TRELLIS Studio Create workspace with a textured radio workstation in the PBR viewer](docs/screenshots/studio-3d.jpg)
 
