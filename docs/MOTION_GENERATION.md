@@ -8,6 +8,8 @@ Use **Delete animation** on a personal motion card to remove it from the library
 
 Both engines run locally. Windows Setup offers Kimodo CPU and experimental UniMate CUDA as separate options in both Desktop and Server, including Workshop-only installations. UniMate uses the native 60-pose checkpoint at 30 fps. Its public weights use CC BY-NC 4.0. Existing saved motions remain available when either generator is disabled. [UniMate and its licences](https://github.com/Friedrich-M/UniMate#-license)
 
+For a dragon with four legs and two wings, open **Creatures** after rigging. **Dragon flap and glide** previews three wingbeats and a glide on the selected model. To compare a generated take, open **My animations**, choose UniMate and describe the flight in the prompt. You can play each saved clip separately under **Added**. The preset defaults to five seconds and UniMate samples two seconds.
+
 ## Optional UniMate installation on Windows
 
 1. Initialize a WSL2 Linux x64 distribution, such as Ubuntu 22.04. UniMate needs one NVIDIA GPU visible to Windows and WSL2 with compute capability 8.6 or 8.9, at least 6,000 MiB VRAM and Windows driver 551.61 or later.

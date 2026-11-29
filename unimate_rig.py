@@ -11,6 +11,7 @@ from glb_data import accessor
 
 
 MIN_JOINTS, MAX_JOINTS = 5, 71
+NATIVE_CREATURE_FAMILIES = frozenset({'bird', 'quadruped', 'dragon'})
 HUMAN = dict(root='Hips', spine='Spine', spine_1='Spine', spine_2='Spine', neck='Neck', head='Head')
 LIMBS = dict(leg='Thigh', shin='Shin', foot='Foot', toe='Toe', clavicle='Shoulder',
              arm='Upper Arm', forearm='Forearm', hand='Hand', forearm_twist='Forearm Twist')
@@ -86,14 +87,14 @@ def humanoid_plan(mapping, names, hierarchy, heads):
 def creature_plan(document, names, hierarchy, heads, root, surface_points):
     report = detect_creature_glb(document, surface_points=surface_points)
     family = report['family']
-    if report['status'] != 'detected' or family not in ('bird', 'quadruped'):
+    if report['status'] != 'detected':
         raise ValueError(report['reason'])
+    if family not in NATIVE_CREATURE_FAMILIES:
+        raise ValueError('UniMate currently supports recognized birds, quadrupeds and four-legged dragons with two wings.')
     forward = np.array(report['forward'], dtype=float)
     legs = report['legs']
     if family == 'bird':
-        wings = report['wings']
-        left, right = (wings[side][0] for side in ('left', 'right'))
-        leg_parts = ('Thigh', 'Shin', 'Foot', 'Toe')
+        left, right = (report['wings'][side][0] for side in ('left', 'right'))
     else:
         pairs = [(legs[f'{end}_right'][0], legs[f'{end}_left'][0]) for end in ('hind', 'front')]
         right, left = max(pairs, key=lambda pair: float(facing_from_pair(heads, *pair) @ forward))
@@ -104,16 +105,32 @@ def creature_plan(document, names, hierarchy, heads, root, surface_points):
     labels = {root: 'Hips'}
     for role, chain in legs.items():
         side = role.rsplit('_', 1)[-1].title()
-        if family == 'quadruped':
+        if family == 'bird':
+            leg_parts = ('Thigh', 'Shin', 'Foot', 'Toe')
+        else:
             leg_parts = (('Upper Arm', 'Forearm', 'Hand', 'Finger') if role.startswith('front_')
                          else ('Thigh', 'Shin', 'Foot', 'Toe') if len(chain) <= 3
                          else ('Thigh', 'Shin', 'Fetlock', 'Foot', 'Toe'))
         for step, j in enumerate(chain):
             labels[j] = f'{side} {leg_parts[min(step, len(leg_parts) - 1)]}'
-    if family == 'bird':
-        for side, chain in wings.items():
+    children = defaultdict(set)
+    for j, parent in hierarchy.items():
+        children[parent].add(j)
+    for side, chain in report.get('wings', {}).items():
+        if family == 'dragon':
+            # A dragon membrane can have several fingers below one wing root.
+            pending = [chain[0]]
+            while pending:
+                joint = pending.pop()
+                labels[joint] = f'{side.title()} Wing' + ('' if children[joint] else ' End')
+                pending.extend(children[joint])
+        else:
             labels.update({j: f'{side.title()} Wing' for j in chain})
             labels[chain[-1]] += ' End'
+    tail = report.get('tail', [])
+    if tail:
+        labels.update({j: 'Tail' for j in tail})
+        labels[tail[-1]] = 'Tail End'
 
     # Label the limb-free central branches only where a head or tail is apparent
     # from the already validated axis. The facing direction never depends on them.
@@ -122,9 +139,6 @@ def creature_plan(document, names, hierarchy, heads, root, surface_points):
         points = np.array(list(heads.values()))
         projected = {j: float((heads[j] - heads[root]) @ forward) for j in central}
         span = float(np.ptp(points @ forward))
-        children = defaultdict(set)
-        for j, parent in hierarchy.items():
-            children[parent].add(j)
         for j in central:
             midpoint = projected[j]
             if midpoint < -.16 * span:

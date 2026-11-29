@@ -12,7 +12,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from unimate_rig import encode, facing_from_pair, rest_rig, validate_conditioning_names
+from unimate_rig import creature_plan, encode, facing_from_pair, rest_rig, validate_conditioning_names
 from unimate_runtime import checked_manifest, installation_root, verify_models
 
 
@@ -75,6 +75,29 @@ class NativeUniMate(unittest.TestCase):
         heads = {0: np.array([-.5, 0., 0.]), 1: np.array([.5, 0., 0.]), 2: np.array([-.5, 1., 0.])}
         np.testing.assert_array_equal(facing_from_pair(heads, 0, 1), [0, 0, 1])
         np.testing.assert_array_equal(facing_from_pair(heads, 0, 2), [0, 0, 0])
+
+    def test_dragon_conditioning_keeps_wings_separate_from_four_legs(self):
+        legs = {'hind_right': [1, 2], 'hind_left': [3, 4], 'front_right': [5, 6], 'front_left': [7, 8]}
+        wings = {'right': [9, 10], 'left': [11, 12]}
+        points = {0: [0, 1, 0], 13: [0, .8, -.5], 14: [0, .8, -1.5], 15: [-2, 1.5, -.5]}
+        parents = {0: None, 13: 0, 14: 13, 15: 9}
+        for role, (start, end) in {**legs, **wings}.items():
+            x = -1 if 'right' in role else 1
+            z = -0.5 if 'hind' in role else 0.5
+            points[start] = [x, 1, z]
+            points[end] = [x * 2, 2 if role in wings else 0, z]
+            parents[start], parents[end] = 0, start
+        names = {i: f'joint_{i}' for i in points}
+        report = dict(family='dragon', status='detected', forward=[0, 0, 1], legs=legs, wings=wings, tail=[13, 14])
+        with patch('unimate_rig.detect_creature_glb', return_value=report):
+            family, right, left, forward, labels = creature_plan(
+                {}, names, parents, {i: np.array(v) for i, v in points.items()}, 0, None)
+        self.assertEqual(family, 'dragon')
+        self.assertIn((right, left), [(1, 3), (5, 7)])
+        np.testing.assert_array_equal(forward, [0, 0, 1])
+        self.assertEqual([labels[names[i]] for i in [1, 3, 5, 7, 9, 12, 13, 14, 15]],
+                         ['Right Thigh', 'Left Thigh', 'Right Upper Arm', 'Left Upper Arm',
+                          'Right Wing', 'Left Wing End', 'Tail', 'Tail End', 'Right Wing End'])
 
     def test_only_verified_root_prefix_may_be_omitted(self):
         document, motion, condition = self.sample()
