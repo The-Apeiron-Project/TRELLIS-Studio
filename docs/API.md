@@ -211,6 +211,11 @@ Four more presets fit the existing skin. `quadruped_alert` loops with planted pa
 motions, `fixed_cycles` identifies a preset with a fixed count and `loop` selects repeat
 or single playback. The preset catalogue also includes this playback flag.
 
+On a bird rig with hanging wings and a recognizable neck and beak, the flight
+presets pitch the torso forward, stabilize the head and tuck the feet for flight.
+These adjustments animate the existing joints. If the tail follows the feet,
+inspect the tail feathers' skin weights on a copy of the model.
+
 On a compatible skinned model, `serpent_straight` and `serpent_slither` travel
 along the ground. `jellyfish_pulse` hovers through a slow bell contraction.
 `jellyfish_turn` plays once, using two pulses to change direction over at least

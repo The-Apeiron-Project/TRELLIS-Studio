@@ -1,10 +1,13 @@
 """WSL process supervision and offline inference for the pinned UniMate runtime."""
 
 import csv
+from contextlib import ExitStack
+from datetime import datetime
 import fcntl
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
@@ -12,8 +15,9 @@ import threading
 import time
 
 
-QUERY = ['nvidia-smi', '--query-gpu=memory.total,memory.used,memory.free', '--format=csv,noheader,nounits']
-INTERVAL = .10
+QUERY = ['nvidia-smi', '--query-gpu=timestamp,memory.total,memory.used,memory.free',
+         '--format=csv,noheader,nounits', '-i', '0', '-lms', '100']
+FRESH_SECONDS = 4.
 MARKER = 'unimate-process.json'
 
 
@@ -27,13 +31,66 @@ def load(path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
 
-def gpu():
-    result = subprocess.run(QUERY, check=True, capture_output=True, text=True, timeout=4)
-    lines = result.stdout.splitlines()
-    if len(lines) != 1:
-        raise ValueError('One NVIDIA device must be visible to enforce the measured UniMate VRAM limit.')
-    line, = lines
-    return tuple(int(field.strip()) for field in line.split(','))
+class TelemetryError(ValueError):
+    """VRAM headroom cannot be established from a fresh sample."""
+
+
+def gpu_readings(resources):
+    """Keep one WSL probe alive and consume every complete sample, including buffered peaks."""
+    try:
+        devices = subprocess.check_output(['nvidia-smi', '--query-gpu=index', '--format=csv,noheader,nounits'],
+                                          timeout=FRESH_SECONDS, text=True)
+        if devices.split() != ['0']:
+            raise TelemetryError('UniMate requires a single visible NVIDIA device.')
+        started = time.monotonic()
+        probe = subprocess.Popen(QUERY, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, bufsize=0)
+        resources.enter_context(probe)
+        resources.callback(probe.kill)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TelemetryError('Could not start the VRAM probe.') from exc
+    pending = bytearray()
+    deadline = started + FRESH_SECONDS
+    first_stamp = previous = None
+    try:
+        while True:
+            wait = deadline - time.monotonic()
+            if wait <= 0:
+                raise TelemetryError('No fresh VRAM sample within four seconds.')
+            end = pending.find(b'\n')
+            if end < 0:
+                if len(pending) > 256:
+                    raise TelemetryError('Invalid VRAM sample.')
+                if not select.select([probe.stdout], [], [], wait)[0]:
+                    raise TelemetryError('No fresh VRAM sample within four seconds.')
+                chunk = os.read(probe.stdout.fileno(), 4096)
+                if not chunk:
+                    raise TelemetryError('VRAM probe ended unexpectedly.')
+                pending.extend(chunk)
+                continue
+            line = pending[:end].decode('ascii')
+            del pending[:end + 1]
+            timestamp, total, used, free = (field.strip() for field in line.split(','))
+            stamp = datetime.strptime(timestamp, '%Y/%m/%d %H:%M:%S.%f')
+            total, used, free = int(total), int(used), int(free)
+            if total <= 0 or not (0 <= used <= total and 0 <= free <= total):
+                raise TelemetryError('Invalid VRAM counters.')
+            if previous is not None and stamp <= previous:
+                raise TelemetryError('VRAM sample timestamp did not advance.')
+            if first_stamp is None:
+                first_stamp = stamp
+            previous = stamp
+            # The first sample cannot predate probe startup. This conservative clock
+            # mapping works across Windows/WSL time zones and rejects delayed pipe data.
+            sample_time = started + (stamp - first_stamp).total_seconds()
+            now = time.monotonic()
+            if sample_time > now + .25 or now - sample_time >= FRESH_SECONDS:
+                raise TelemetryError('VRAM probe returned a stale or discontinuous timestamp.')
+            deadline = min(sample_time, now) + FRESH_SECONDS
+            yield sample_time, (total, used, free)
+    except TelemetryError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise TelemetryError('Could not read a valid VRAM sample.') from exc
 
 
 def identity(pid):
@@ -108,6 +165,8 @@ def supervise(folder):
               'board_limit_mib': config['board_limit_mib'], 'failure': None}
     started = time.monotonic()
     process = None
+    probes = ExitStack()
+    readings = gpu_readings(probes)
     try:
         with (state / 'cuda.lock').open('a') as lock:
             try:
@@ -120,7 +179,7 @@ def supervise(folder):
                 if (scratch / 'cancel').is_file():
                     report['failure'] = 'cancelled'
                     return 1
-                total, used, free = gpu()
+                _, (total, used, free) = next(readings)
                 board_limit = min(config['board_limit_mib'], total - 256)
                 cap = min(7350, free - 768, board_limit - used - 768)
                 report.update(board_total_mib=total, board_baseline_mib=used, board_peak_mib=used,
@@ -137,14 +196,17 @@ def supervise(folder):
                 with (scratch / 'vram.csv').open('w', newline='', encoding='utf-8') as stream:
                     writer = csv.writer(stream)
                     writer.writerow(['elapsed_s', 'memory_total_mib', 'memory_used_mib', 'memory_free_mib'])
-                    while process.poll() is None:
+                    finished_at = None
+                    while True:
                         if (scratch / 'cancel').is_file():
                             report['failure'] = 'cancelled'
                             return 1
                         if time.monotonic() - started > config['timeout_seconds']:
                             report['failure'] = 'timeout'
                             return 1
-                        reading = gpu()
+                        if finished_at is None and process.poll() is not None:
+                            finished_at = time.monotonic()
+                        sampled_at, reading = next(readings)
                         writer.writerow([round(time.monotonic() - started, 3), *reading])
                         samples += 1
                         report['nvidia_samples'] = samples
@@ -152,7 +214,8 @@ def supervise(folder):
                         if reading[1] >= board_limit:
                             report['failure'] = 'board_limit'
                             return 1
-                        time.sleep(INTERVAL)
+                        if finished_at is not None and sampled_at >= finished_at:
+                            break
                 if process.returncode:
                     reason = (scratch / 'failure.txt')
                     report['failure'] = reason.read_text(encoding='utf-8').strip() if reason.is_file() else 'runtime'
@@ -169,11 +232,17 @@ def supervise(folder):
                         kill_group(process.pid)
                     process.stdin.close()
                     process.wait(timeout=4)
+    except TelemetryError as exc:
+        print(f'UniMate VRAM monitoring stopped: {exc}', file=sys.stderr)
+        report['failure'] = 'telemetry'
+        return 1
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f'UniMate supervision failed: {exc}', file=sys.stderr)
         report['failure'] = report['failure'] or 'runtime'
         return 1
     finally:
+        readings.close()
+        probes.close()
         marker.unlink(missing_ok=True)
         report['elapsed_s'] = round(time.monotonic() - started, 3)
         save(receipt, report)

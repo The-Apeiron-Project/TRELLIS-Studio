@@ -424,6 +424,7 @@
 !/tests/generated_animation_runtime.py
 !/tests/generated_bound_motions.py
 !/tests/unimate_runtime.py
+!/tests/unimate_telemetry.py
 !/tests/generated_animation_mcp.py
 !/tests/check_text_encoding.py
 !/docs/MOTION_GENERATION.md

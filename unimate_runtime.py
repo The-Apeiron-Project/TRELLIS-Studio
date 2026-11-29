@@ -208,6 +208,7 @@ def generate(root, folder):
             message = {'busy': 'Another UniMate job is using the local GPU.',
                        'headroom': 'There is not enough free GPU memory for UniMate.',
                        'board_limit': 'UniMate stopped at the configured 12 GiB GPU limit.',
+                       'telemetry': 'UniMate stopped because fresh GPU memory readings were unavailable.',
                        'cancelled': 'The UniMate job was cancelled.',
                        'timeout': 'UniMate exceeded its time limit.',
                        'shape': 'The prepared skeleton does not match the original rig.'}.get(reason)
