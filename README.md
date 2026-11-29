@@ -1,7 +1,9 @@
 <p align="center"><img src="web/trellis-mark.svg" width="64" alt=""></p>
 <h1 align="center">TRELLIS Studio</h1>
 <p align="center"><strong>Turn reference images into 3D assets on your own machine.</strong></p>
-<p align="center"><a href="https://github.com/yoslo59/TRELLIS-Studio/releases/latest"><strong>Download Windows Setup</strong></a> · <a href="docs/WINDOWS_SETUP.md">Setup guide</a> · <a href="#30-second-demo">Watch the demo</a></p>
+<p align="center"><a href="https://github.com/yoslo59/TRELLIS-Studio/releases/latest"><strong>Download Windows Setup</strong></a> · <a href="docs/WINDOWS_SETUP.md">Setup guide</a> · <a href="#30-second-demo">Watch the demo</a> · <a href="https://github.com/sponsors/yoslo59"><strong>Sponsor development</strong></a></p>
+
+<p align="center">Help keep TRELLIS Studio free and fund GPU test hardware.</p>
 
 ![TRELLIS Studio Create workspace with a textured radio workstation in the PBR viewer](docs/screenshots/studio-3d.jpg)
 
@@ -357,7 +359,9 @@ The complete [third-party credits and license notes](THIRD_PARTY_NOTICES.md) cov
 
 ## Support and contributing
 
-[Support TRELLIS Studio on GitHub Sponsors](https://github.com/sponsors/yoslo59)
+TRELLIS Studio is free to use. Sponsorship helps keep it free and funds ongoing development and test hardware. Access to more GPUs would let me verify the Windows installer, measure VRAM use during generation, and reproduce hardware-specific issues reported by users.
+
+[Sponsor TRELLIS Studio on GitHub](https://github.com/sponsors/yoslo59) with a one-time or monthly contribution.
 
 Use [GitHub Issues](https://github.com/yoslo59/TRELLIS-Studio/issues) for reproducible problems. Include Windows version, GPU/VRAM, driver, installer stage, relevant dependency versions and a redacted error excerpt. Avoid uploading tokens, personal files, the full library or unredacted configuration/logs. A minimal model can help only when you have the right to share it.
 
