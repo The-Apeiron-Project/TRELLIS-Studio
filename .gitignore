@@ -441,6 +441,7 @@
 !/installer/unimate-manifest.json
 !/installer/requirements-unimate.lock.json
 !/tests/unimate_installer.py
+!/tests/setup_download_tls.py
 !/tests/unimate_windows.ps1
 
 !/gpu_runtime.py
