@@ -3,8 +3,21 @@ from pathlib import Path
 import hashlib,json,re,shutil,time,uuid
 
 ID=re.compile(r'^[a-f0-9]{32}$')
-def read(path,default=None):
-    return json.loads(Path(path).read_text(encoding='utf-8')) if Path(path).is_file() else default
+def read(path, default=None):
+    path = Path(path)
+    if not path.is_file():
+        return default
+    for attempt in range(10):
+        try:
+            return json.loads(path.read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            return default
+        except PermissionError:
+            # On Windows the old file can briefly be delete-pending during atomic replacement.
+            if attempt == 9:
+                raise
+            time.sleep(.02)
+
 def write(path,value):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);temp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
     temp.write_text(json.dumps(value,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
