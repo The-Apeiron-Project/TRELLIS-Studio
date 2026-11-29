@@ -18,6 +18,8 @@ from glb_data import accessor, read
 from quadruped_walk import plan_walk, rest_surface, solve_alert, solve_trot, solve_walk, solve_walk_stop
 from snake_motion import snake_plan, solve_snake
 from jellyfish_motion import jellyfish_plan, solve_jellyfish
+from fish_motion import fish_plan, solve_fish
+from hexapod_motion import hexapod_plan, solve_hexapod
 from studio_import import animation_recipe
 
 
@@ -40,6 +42,8 @@ MOTIONS = {
     'swim': ('Creature swim', 'The bell contracts quickly, reopens slowly and sends a delayed wave down the trailing branches.'),
     'jellyfish_pulse': ('Jellyfish slow pulse', 'Hover as the bell contracts and opens slowly, with the tentacles trailing behind.'),
     'jellyfish_turn': ('Jellyfish turning swim', 'Pulse twice and tilt the bell to steer into a new direction.'),
+    'fish_swim': ('Fish swim', 'Swim forward with a wave that grows stronger toward the tail.'),
+    'hexapod_walk': ('Hexapod tripod walk', 'Walk forward on level ground, alternating two sets of three feet.'),
 }
 DEFAULTS = dict(motion='test', duration_s=4., amplitude=1., cycles=2, phase_lag=.45, travel_m=0.)
 LIMITS = dict(duration_s=[2., 12.], amplitude=[.1, 2.], cycles=[1, 4],
@@ -60,7 +64,18 @@ MOTION_DEFAULTS = {
     'serpent_slither': {'duration_s': 4.},
     'jellyfish_pulse': {'duration_s': 6., 'cycles': 1},
     'jellyfish_turn': {'duration_s': 5., 'cycles': 2},
+    'fish_swim': {'cycles': 3},
+    'hexapod_walk': {'cycles': 2},
 }
+
+BODY_PLAN_REASONS = {
+    'serpentine': 'A weighted, elongated body chain was recognized.',
+    'jellyfish': 'A weighted bell with trailing radial branches was recognized.',
+    'fish': 'An articulated swimming body and tail were recognized.',
+    'hexapod': 'Three pairs of articulated legs reach the ground.',
+}
+BODY_PLANNERS = {'serpentine': snake_plan, 'fish': fish_plan, 'hexapod': hexapod_plan}
+BODY_SOLVERS = {'serpentine': solve_snake, 'fish': solve_fish, 'hexapod': solve_hexapod}
 
 
 def _motion_defaults(motion):
@@ -577,16 +592,16 @@ def _bell_tracks(rig, topology, amount, translations):
 
 
 def _body_plan(family, rig, data, binary):
-    if family == 'serpentine':
-        return snake_plan(rig, data, binary)
-    return jellyfish_plan(rig, _swimmer(rig))
+    if family == 'jellyfish':
+        return jellyfish_plan(rig, _swimmer(rig))
+    return BODY_PLANNERS[family](rig, data, binary)
 
 
 def _body_tracks(family, rig, plan, times, options):
     continuous = partial(_continuous, loop=options['motion'] not in ONE_SHOT_MOTIONS)
-    if family == 'serpentine':
-        return solve_snake(rig, plan, times, options, continuous)
-    return solve_jellyfish(rig, plan, times, options, continuous, bell_tracks=_bell_tracks)
+    if family == 'jellyfish':
+        return solve_jellyfish(rig, plan, times, options, continuous, bell_tracks=_bell_tracks)
+    return BODY_SOLVERS[family](rig, plan, times, options, continuous)
 
 
 def _solve(rig, data, binary, options):
@@ -735,9 +750,9 @@ def creature_motion_capabilities(source):
                 rotations, translations, _ = _bird_solve(rig, detection, times, defaults)
                 animated = rotations.keys() | translations.keys()
             elif motion == 'swim':
-                plan = _swimmer(rig)
-                animated = {plan['hub'], *plan['rim'],
-                            *(i for chain in plan['upper'] + plan['lower'] for i in chain)}
+                swimmer = _swimmer(rig)
+                animated = {swimmer['hub'], *swimmer['rim'],
+                            *(i for chain in swimmer['upper'] + swimmer['lower'] for i in chain)}
             else:
                 animated = PLANNERS[motion](rig).keys()
             if any('matrix' in data['nodes'][i] for i in animated):
@@ -765,9 +780,7 @@ def creature_motion_capabilities(source):
                   if item['available'] and item['id'] in BODY_PRESET_FAMILY}
     if detection['status'] != 'detected' and len(recognized) == 1:
         family, = recognized
-        reason = ('A weighted, elongated body chain was recognized.' if family == 'serpentine' else
-                  'A weighted bell with trailing radial branches was recognized.')
-        result['creature_family'] = dict(status='detected', family=family, reason=reason,
+        result['creature_family'] = dict(status='detected', family=family, reason=BODY_PLAN_REASONS[family],
                                          evidence={'joints': len(rig.joints), 'source': 'skinned_model'})
     if not result['available']:
         result['reason'] = 'No supported articulated motion was recognized on this rig.'
@@ -834,8 +847,7 @@ def write_creature_clip(source, destination, recipe):
     version = 6 if new_motion else 5 if bird else 4 if trot else 3 if locomotion else 2 if scales else 1
     motion_metadata = dict(version=version, recipe=saved_recipe, effective_motion=motion)
     if body_family:
-        root_motion = ('forward' if body_family == 'serpentine' else
-                       'forward_and_vertical' if motion == 'jellyfish_turn' else 'in_place')
+        root_motion = {'jellyfish_pulse': 'in_place', 'jellyfish_turn': 'forward_and_vertical'}.get(motion, 'forward')
         motion_metadata.update(version=7, root_motion=root_motion, family=body_family)
     if new_motion:
         motion_metadata.update(loop=motion not in ONE_SHOT_MOTIONS, root_node=rig.root)
@@ -863,6 +875,8 @@ def write_creature_clip(source, destination, recipe):
     verify_preservation(before, oldbin, final, saved_binary)
     limitations = ('Skinned paw contacts are checked on level ground. Review body clearance and limb overlap on the model.'
                    if planted else 'Procedural preview: review deformation. Existing topology, weights and joint count are unchanged; no contact or collision correction.')
+    if motion == 'hexapod_walk':
+        limitations = 'Foot contacts are fitted on level ground. Check clearance on uneven terrain.'
     return dict(clip=name, duration_s=options['duration_s'], effective_motion=motion,
         animated_bones=len(animated), fps=FPS, frames=len(times), recipe=saved_recipe,
         root_motion=root_motion, loop=motion not in ONE_SHOT_MOTIONS,

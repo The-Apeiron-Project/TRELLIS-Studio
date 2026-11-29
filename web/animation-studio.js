@@ -2,7 +2,7 @@ import {icon} from './card-menu.js?v=2.6.1';
 import {createMotionPreviews} from './authored-previews.js?v=3.4.0';
 import {createPersonalAnimationLibrary} from './personal-animation-library.js?v=creature-presets';
 import {createCreatureRigEditor,isCreatureRig,isCreatureRigDraft} from './creature-rig-editor.js?v=animation-tracks';
-import {createCreatureMotions,detectedCreatureFamily} from './creature-motions.js?v=creature-body-presets';
+import {createCreatureMotions,detectedCreatureFamily} from './creature-motions.js?v=creature-fish-insect';
 import {createRigRefinement} from './rig-refinement.js?v=3';
 
 function creatureSkeletonIcon(){

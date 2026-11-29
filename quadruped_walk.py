@@ -64,7 +64,7 @@ class Walk:
 def _unit(vector):
     length = np.linalg.norm(vector, axis=-1, keepdims=True)
     if np.any(~np.isfinite(length) | (length < 1e-8)):
-        raise ValueError('A quadruped leg has a degenerate direction.')
+        raise ValueError('A leg has a degenerate direction.')
     return vector / length
 
 
@@ -73,13 +73,13 @@ def _skin_primitives(data, binary):
         for primitive in data['meshes'][mesh_index]['primitives']:
             attrs = primitive['attributes']
             if 'POSITION' not in attrs or 'JOINTS_0' not in attrs:
-                raise ValueError('Each part of the quadruped skin needs positions and skin weights.')
+                raise ValueError('Each part of the skin needs positions and skin weights.')
             position = accessor(data, binary, attrs['POSITION']).astype(float)
             sets = sorted(key[7:] for key in attrs if key.startswith('JOINTS_'))
             ids = np.concatenate([accessor(data, binary, attrs['JOINTS_' + number]) for number in sets], axis=1)
             weights = np.concatenate([accessor(data, binary, attrs['WEIGHTS_' + number]) for number in sets], axis=1)
             if len(position) != len(ids) or not np.isfinite(position).all():
-                raise ValueError('The quadruped surface data is invalid.')
+                raise ValueError('The skinned surface data is invalid.')
             points = np.column_stack((position, np.ones(len(position))))
             weights = weights / weights.sum(axis=1, keepdims=True)
             yield points, ids, weights
@@ -91,7 +91,7 @@ def _inverse_bind(rig, data, binary):
         return np.tile(np.eye(4), (len(rig.joints), 1, 1))
     values = accessor(data, binary, skin['inverseBindMatrices'])
     if values.shape != (len(rig.joints), 16) or not np.isfinite(values).all():
-        raise ValueError('The quadruped skin has invalid inverse bind matrices.')
+        raise ValueError('The skin has invalid inverse bind matrices.')
     return values.astype(float).reshape(-1, 4, 4).transpose(0, 2, 1)
 
 
@@ -142,11 +142,16 @@ def plan_walk(rig, data, binary, detection):
     chains = detection['legs']
     if set(chains) != OFFSETS.keys() or any(len(chain) < 3 for chain in chains.values()):
         raise ValueError('A planted walk needs separate upper leg, hinge, and paw joints on all four legs.')
+    return plan_grounded_legs(rig, data, binary, chains, detection['forward'])
+
+
+def plan_grounded_legs(rig, data, binary, chains, forward):
+    """Fit independent leg hinges and weighted plantar contacts after family detection."""
     if sum(map(len, chains.values())) != len({joint for chain in chains.values() for joint in chain}):
         raise ValueError('The leg chains must be separate.')
-    forward = np.asarray(detection['forward'], dtype=float)
+    forward = np.asarray(forward, dtype=float)
     if forward.shape != (3,) or abs(forward[1]) > 1e-6:
-        raise ValueError('The quadruped needs a horizontal forward axis.')
+        raise ValueError('The rig needs a horizontal forward axis.')
     forward = _unit(forward)
     if any(any(node.get('weights', data['meshes'][node['mesh']].get('weights', [])))
            for node in data['nodes'] if node.get('skin') == 0 and 'mesh' in node):
@@ -156,7 +161,7 @@ def plan_walk(rig, data, binary, detection):
     legs = []
     for role, chain in chains.items():
         if not groups[role]:
-            raise ValueError(f'The {role.replace("_", " ")} paw has no usable weighted sole surface.')
+            raise ValueError(f'The {role.replace("_", " ")} foot has no usable weighted sole surface.')
         hip, paw = chain[0], chain[-1]
         axis = rig.heads[paw] - rig.heads[hip]
         direction = _unit(axis)
@@ -185,12 +190,12 @@ def plan_walk(rig, data, binary, detection):
         if len(selected) > SOLE_SAMPLES:
             selected = selected[np.linspace(0, len(selected) - 1, SOLE_SAMPLES, dtype=int)]
         if len(np.unique(rest[selected].round(7), axis=0)) < 3:
-            raise ValueError(f'The {role.replace("_", " ")} paw needs a wider weighted contact patch.')
+            raise ValueError(f'The {role.replace("_", " ")} foot needs a wider weighted contact patch.')
         legs.append(Leg(role, hip, hinge, paw, upper, lower, plane, pole, span,
                         point[selected], ids[selected], weights[selected], rest[selected]))
     heights = [float(leg.rest_samples[:, 1].min()) for leg in legs]
     if max(heights) - min(heights) > .09 * min(leg.span for leg in legs):
-        raise ValueError('The four paw soles are too far from a common flat ground plane.')
+        raise ValueError('The supporting feet are too far from a common flat ground plane.')
     return Walk(forward, legs, inverse_bind, float(np.median(heights)), data, binary)
 
 
@@ -224,7 +229,7 @@ def _leg_rotations(rig, leg, root_offsets, target):
     upper, lower = np.linalg.norm(leg.upper), np.linalg.norm(leg.lower)
     margin = .004 * leg.span
     if np.any((distance >= upper + lower - margin) | (distance <= abs(upper - lower) + margin)):
-        raise ValueError('The paw cannot reach the step target without stretching.')
+        raise ValueError('The foot cannot reach the step target without stretching.')
     pole = _unit(leg.pole - np.sum(leg.pole * direction, axis=1, keepdims=True) * direction)
     plane = _unit(np.cross(direction, pole))
     along = (upper**2 - lower**2 + distance**2) / (2 * distance)
@@ -368,7 +373,7 @@ def _measure(rig, walk, cycles, times, rotations, root, stride, lift, gait, *, s
                    for section in segments if len(section))
         penetration = float(max(0., walk.ground - posed[:, :, 1].min()))
         if max(horizontal, vertical, slip, penetration) > limit:
-            raise ValueError('The skinned paw surfaces could not hold stable contact on this rig.')
+            raise ValueError('The skinned feet could not hold stable contact on this rig.')
         result[role] = dict(hip=leg.hip, hinge=leg.hinge, paw=leg.paw, sole_samples=len(leg.sample_points),
                             stance_samples=int(held.sum()), max_horizontal_error_m=horizontal,
                             max_ground_error_m=vertical, max_patch_slip_m=slip, max_penetration_m=penetration)
@@ -392,7 +397,7 @@ def _measure(rig, walk, cycles, times, rotations, root, stride, lift, gait, *, s
                 paws=result, **clearance)
 
 
-def _solve_gait(rig, walk, times, options, continuous, gait_options):
+def solve_planted_gait(rig, walk, times, options, continuous, gait_options):
     cycles = np.linspace(0., float(options['cycles']), len(times))
     span = min(leg.span for leg in walk.legs)
     last_error = None
@@ -415,17 +420,17 @@ def _solve_gait(rig, walk, times, options, continuous, gait_options):
                 return rotations, {rig.root: root}, dict(stride_m=stride, travel_m=stride * options['cycles'],
                     body_lowering_m=lower_m, forward=walk.forward.tolist(), contact_report=report,
                     stride_reduced=reduction != 1.)
-    raise ValueError(f'Unable to generate a stable flat-ground quadruped {gait_options[-1].name}. {last_error}')
+    raise ValueError(f'Unable to generate a stable flat-ground {gait_options[-1].name}. {last_error}')
 
 
 def solve_walk(rig, walk, times, options, continuous):
-    return _solve_gait(rig, walk, times, options, continuous, (WALK_GAIT,))
+    return solve_planted_gait(rig, walk, times, options, continuous, (WALK_GAIT,))
 
 
 def solve_trot(rig, walk, times, options, continuous):
     cadence = options['cycles'] / options['duration_s']
     gait_options = (SUSPENDED_TROT_GAIT, TROT_GAIT) if cadence >= .85 and options['amplitude'] >= .65 else (TROT_GAIT,)
-    rotations, translations, report = _solve_gait(rig, walk, times, options, continuous, gait_options)
+    rotations, translations, report = solve_planted_gait(rig, walk, times, options, continuous, gait_options)
     return rotations, translations, {**report, 'gait': 'trot', 'cycles_per_s': cadence}
 
 

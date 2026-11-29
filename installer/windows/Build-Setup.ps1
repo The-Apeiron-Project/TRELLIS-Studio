@@ -49,7 +49,8 @@ $taskRequired+=@('generated_animations.py','generated_creature_motion.py','gener
     'web/generation-wait.js','web/generation-wait.css','docs/MOTION_GENERATION.md')
 $taskRequired+=@('creature_preset_catalogue.py','web/creature-preset-gallery.js','web/creature-trial-playback.js','animations/creature-previews/quadruped.glb',
     'animations/creature-previews/bird.glb','animations/creature-previews/jellyfish.glb',
-    'animations/creature-previews/serpentine.glb','animations/creature-previews/NOTICE.md')
+    'animations/creature-previews/serpentine.glb','animations/creature-previews/fish.glb',
+    'animations/creature-previews/hexapod.glb','animations/creature-previews/NOTICE.md')
 $taskRequired+=@('Install Kimodo.cmd','installer/install_kimodo.py','installer/kimodo-manifest.json',
     'installer/kimodo_install_common.py','installer/kimodo_install_linux.py','installer/windows/Install-Kimodo.ps1')
 $taskRequired+=@('installer/install_unimate.py','installer/unimate-manifest.json','installer/unimate_install_linux.py',
@@ -83,7 +84,7 @@ $taskRequired+=@('native_ultratex/dependencies.py','native_ultratex/options.py',
 $taskRequired+=@('rig_profiles_blender.py','creature_rig.py','creature_motion.py','creature_verification.py',
     'UniRig/apply-creature.py','web/creature-rig-editor.js','web/creature-rig-viewer.js',
     'creature_motion_edit.py','web/creature-motions.js')
-$taskRequired+=@('creature_rig_detection.py','quadruped_walk.py','jellyfish_motion.py','snake_motion.py')
+$taskRequired+=@('creature_rig_detection.py','quadruped_walk.py','jellyfish_motion.py','snake_motion.py','fish_motion.py','hexapod_motion.py')
 $taskRequired+=@('collection_preview.py','collection_preview_renderer.py','web/collection-previews.js',
     'web/collection-preview-capture.js','web/collection-preview-render.js')
 $taskRequired+=@('figure_master_repair.py','ultratex_runtime.py','ultratex_worker.py','web/texture-methods.js',

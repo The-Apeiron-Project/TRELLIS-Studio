@@ -43,7 +43,7 @@ export function creatureTrialRoot(preview, nodes) {
 }
 
 const travelingPresets = new Set(['quadruped_walk_stop', 'bird_glide', 'bird_flap_glide',
-  'serpent_straight', 'serpent_slither', 'jellyfish_turn']);
+  'serpent_straight', 'serpent_slither', 'jellyfish_turn', 'fish_swim', 'hexapod_walk']);
 
 export function savedCreatureMotionRoot(animation, nodes) {
   const motion = animation?.extras?.trellis_creature_motion;

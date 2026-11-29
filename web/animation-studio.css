@@ -61,8 +61,8 @@
 .creature-rig-editing .animation-tabs, .creature-rig-editing .animation-target { display: none; }
 .creature-rig-editing .viewport-docks, .creature-rig-editing #sourceThumb { visibility: hidden; }
 
-.creature-preset-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 11px; }
-.creature-preset-tools select { width: min(100%, 160px); min-height: 36px; font-size: 11px; padding: 7px 9px; }
+.creature-preset-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 11px; }
+.creature-preset-tools select { flex: 1 0 130px; max-width: min(100%, 160px); min-height: 36px; font-size: 11px; padding: 7px 9px; }
 .creature-preset-tools button { flex: none; min-height: 36px; padding: 7px 9px; color: #c6dab4; }
 #creaturePresetGalleryRetry { margin-bottom: 10px; }
 .creature-preset-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; }

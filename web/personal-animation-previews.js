@@ -20,7 +20,8 @@ export function createPersonalMotionPreviews({landscape=false}={}){
  const observer=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){pending.get(entry.target)?.();pending.delete(entry.target);observer.unobserve(entry.target);}},{rootMargin:'120px'});
  const v=new THREE.Vector3();
  function landscapeEye(box,center,family){
-  const direction={quadruped:[1,.32,.73],serpentine:[1.25,1,.72],jellyfish:[.32,.2,1]}[family]||[.6,.24,1];
+  const direction={quadruped:[1,.32,.73],serpentine:[1.25,1,.72],jellyfish:[.32,.2,1],
+   fish:[.24,.19,1],hexapod:[.5,.7,1]}[family]||[.6,.24,1];
   const eye=new THREE.Vector3(...direction).normalize();
   const right=new THREE.Vector3(0,1,0).cross(eye).normalize(),up=new THREE.Vector3().crossVectors(eye,right);
   const tan=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),padding=family==='bird'?1.32:1.2;
@@ -95,7 +96,7 @@ export function createPersonalMotionPreviews({landscape=false}={}){
      const radius=box.getBoundingSphere(new THREE.Sphere()).radius;
      card.eye=new THREE.Vector3(.6,.24,1).setLength(1.12*radius/Math.sin(fitFov));
     }else card.eye=new THREE.Vector3(h*.9,h*.28,h*1.95);
-    card.floor=box.min.y-.002;
+    card.floor=box.min.y-(motion.family==='fish' ? .45*h : .002);
     const rootName=motion.preview_root;
     card.root=rootName?card.model.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(rootName)):null;
     card.followHeight=motion.id==='jellyfish_turn';

@@ -28,6 +28,8 @@ class CreaturePresetCatalogue(unittest.TestCase):
             'serpentine': ('serpentine', 'Creature serpentine wave', 4., 'Serpent head'),
             'serpent_straight': ('serpentine', 'Serpent straight crawl', 4., 'Serpent head'),
             'serpent_slither': ('serpentine', 'Serpent S-slither', 4., 'Serpent head'),
+            'fish_swim': ('fish', 'Fish swim', 4., 'Fish body'),
+            'hexapod_walk': ('hexapod', 'Hexapod tripod walk', 4., 'Thorax'),
         }
         app = FastAPI()
         install(app, ROOT)

@@ -25,6 +25,8 @@ PRESETS = (
     ('serpentine', 'serpentine', 'Serpentine', 'Serpentine wave'),
     ('serpent_straight', 'serpentine', 'Serpentine', 'Serpent straight crawl'),
     ('serpent_slither', 'serpentine', 'Serpentine', 'Serpent S-slither'),
+    ('fish_swim', 'fish', 'Fish', 'Fish swim'),
+    ('hexapod_walk', 'hexapod', 'Six-legged insect', 'Hexapod tripod walk'),
 )
 ASSETS = {f'{family}.glb': tuple(MOTIONS[id][0] for id, group, _, _ in PRESETS if group == family)
           for _, family, _, _ in PRESETS}

@@ -82,6 +82,11 @@ test('locates the loaded glTF root channel for saved traveling presets only', ()
     extras: {trellis_creature_motion: motion},
   };
   assert.equal(savedCreatureMotionRoot(animation, nodes), root);
+  for (const preset of ['fish_swim', 'hexapod_walk']) {
+    motion.effective_motion = preset;
+    motion.root_motion = 'forward';
+    assert.equal(savedCreatureMotionRoot(animation, nodes), root);
+  }
   motion.root_node = 31;
   assert.equal(savedCreatureMotionRoot(animation, nodes), leg);
   motion.effective_motion = 'quadruped_walk';

@@ -218,6 +218,13 @@ three seconds. The model's motion options report the fitted family as
 `serpentine` or `jellyfish` when the corresponding anatomy is recognized.
 These presets run on CPU in both editions.
 
+`fish_swim` fits a forward swim to a compatible fish spine and tail. Its default
+is three tail beats in four seconds. `hexapod_walk` fits a level-ground walk to
+three pairs of legs, alternating the front and rear feet on one side with the
+middle foot on the other. Its default is two cycles in four seconds. Both clips
+loop and carry forward root motion. On compatible skinned models, motion
+capabilities return the family `fish` or `hexapod`, respectively.
+
 `quadruped_walk` fits a forward-travelling walk to four separate paws.
 `quadruped_trot` alternates diagonal pairs and defaults to four cycles in four
 seconds. Both verify skinned contacts on flat ground. The result reports root
