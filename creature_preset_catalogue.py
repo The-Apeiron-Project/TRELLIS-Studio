@@ -20,7 +20,11 @@ PRESETS = (
     ('bird_glide', 'bird', 'Bird', 'Bird glide'),
     ('bird_flap_glide', 'bird', 'Bird', 'Bird flap and glide'),
     ('swim', 'jellyfish', 'Jellyfish', 'Jellyfish swim'),
+    ('jellyfish_pulse', 'jellyfish', 'Jellyfish', 'Jellyfish slow pulse'),
+    ('jellyfish_turn', 'jellyfish', 'Jellyfish', 'Jellyfish turning swim'),
     ('serpentine', 'serpentine', 'Serpentine', 'Serpentine wave'),
+    ('serpent_straight', 'serpentine', 'Serpentine', 'Serpent straight crawl'),
+    ('serpent_slither', 'serpentine', 'Serpentine', 'Serpent S-slither'),
 )
 ASSETS = {f'{family}.glb': tuple(MOTIONS[id][0] for id, group, _, _ in PRESETS if group == family)
           for _, family, _, _ in PRESETS}

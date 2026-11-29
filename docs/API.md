@@ -211,6 +211,13 @@ Four more presets fit the existing skin. `quadruped_alert` loops with planted pa
 motions, `fixed_cycles` identifies a preset with a fixed count and `loop` selects repeat
 or single playback. The preset catalogue also includes this playback flag.
 
+On a compatible skinned model, `serpent_straight` and `serpent_slither` travel
+along the ground. `jellyfish_pulse` hovers through a slow bell contraction.
+`jellyfish_turn` plays once, using two pulses to change direction over at least
+three seconds. The model's motion options report the fitted family as
+`serpentine` or `jellyfish` when the corresponding anatomy is recognized.
+These presets run on CPU in both editions.
+
 `quadruped_walk` fits a forward-travelling walk to four separate paws.
 `quadruped_trot` alternates diagonal pairs and defaults to four cycles in four
 seconds. Both verify skinned contacts on flat ground. The result reports root

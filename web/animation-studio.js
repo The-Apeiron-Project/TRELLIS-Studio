@@ -2,7 +2,7 @@ import {icon} from './card-menu.js?v=2.6.1';
 import {createMotionPreviews} from './authored-previews.js?v=3.4.0';
 import {createPersonalAnimationLibrary} from './personal-animation-library.js?v=creature-presets';
 import {createCreatureRigEditor,isCreatureRig,isCreatureRigDraft} from './creature-rig-editor.js?v=animation-tracks';
-import {createCreatureMotions,detectedCreatureFamily} from './creature-motions.js?v=creature-family-filter';
+import {createCreatureMotions,detectedCreatureFamily} from './creature-motions.js?v=creature-body-presets';
 import {createRigRefinement} from './rig-refinement.js?v=3';
 
 function creatureSkeletonIcon(){
@@ -35,7 +35,7 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
  const isCreatureTarget=job=>isCreatureRig(job)||Boolean(familyOf(job));
  const needsFamily=job=>creatureMotionsAvailable&&hasRig(job)&&job?.state==='done'&&job.media?.available!==false
   && (job.settings?.source_kind==='import'||job.settings?.asset_type==='imported')
-  && !job.result?.humanoid_mapping&&!job.result?.creature_family;
+  && !job.result?.humanoid_mapping&&!detectedCreatureFamily(job.result?.creature_family);
  const waitForFamily=job=>needsFamily(job)&&!creatureMotions.family(job)&&!creatureMotions.inspected(job);
  const canAdd=job=>canEdit(job)&&hasRig(job)&&!isCreatureTarget(job)&&!waitForFamily(job);
  const knownHumanoid=job=>hasRig(job)&&!isCreatureTarget(job)&&(Boolean(job.result?.humanoid_mapping)

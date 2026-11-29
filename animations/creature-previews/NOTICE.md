@@ -8,4 +8,4 @@ The preview scales the model to metres and uses an untextured material. It retai
 
 ## Bird, jellyfish and serpentine
 
-`bird.glb`, `jellyfish.glb` and `serpentine.glb` use original demonstration geometry made for TRELLIS Studio. The bird uses a UniRig skeleton and includes flapping flight, glide, and flap and glide. The other two models each include one TRELLIS Studio procedural clip.
+`bird.glb`, `jellyfish.glb` and `serpentine.glb` use original demonstration geometry made for TRELLIS Studio. The bird uses a UniRig skeleton and includes flapping flight, glide, and flap and glide. The jellyfish demonstrates swimming, a slow bell pulse, and a turning swim. The serpent demonstrates a body wave, a straight crawl, and S-shaped locomotion. All clips in these models are procedural TRELLIS Studio motions.

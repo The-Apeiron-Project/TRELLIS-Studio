@@ -114,3 +114,15 @@ test('camera follows the horizontal root and restores framing while preserving a
   assert.deepEqual(camera.position.toArray(), [7, 4, 3]);
   assert.deepEqual(target.toArray(), [2, 2, 0]);
 });
+
+test('a steering swim stays in frame as the bell rises and moves sideways', () => {
+  const {root} = fixture();
+  const camera = new PerspectiveCamera();
+  const target = new Vector3();
+  const follow = createCreatureCameraFollow(root, camera, target, true);
+  root.position.set(.35, .67, 0);
+  follow.update();
+  assert.deepEqual(target.toArray(), [.35, .67, 0]);
+  follow.clear();
+  assert.deepEqual(target.toArray(), [0, 0, 0]);
+});

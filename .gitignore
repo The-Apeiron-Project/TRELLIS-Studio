@@ -473,6 +473,10 @@
 !/creature_rig.py
 !/creature_rig_detection.py
 !/quadruped_walk.py
+!/snake_motion.py
+!/jellyfish_motion.py
+!/tests/snake_motion.py
+!/tests/jellyfish_motion.py
 !/creature_motion.py
 !/creature_verification.py
 !/UniRig/apply-creature.py

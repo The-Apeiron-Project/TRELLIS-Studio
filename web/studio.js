@@ -8,8 +8,8 @@ import {createGenerationMonitor} from './workflow-run.js?v=hd-ultratex-uv';
 import {createStudioTools} from './studio-tools.js?v=studio-timing';
 import {createAssetDetails,assetTypeName} from './asset-details.js?v=detail-study';
 import {createPrintCopy} from './print-copy.js?v=3.4.0';
-import {createAnimationStudio} from './animation-studio.js?v=creature-family-filter';
-import {createCreatureCameraFollow,createCreatureTrialClip,creatureTrialRoot,playCreatureTrial,savedCreatureMotionRoot} from './creature-trial-playback.js?v=creature-camera';
+import {createAnimationStudio} from './animation-studio.js?v=creature-body-presets';
+import {createCreatureCameraFollow,createCreatureTrialClip,creatureTrialRoot,playCreatureTrial,savedCreatureMotionRoot} from './creature-trial-playback.js?v=creature-body-presets';
 import {createRigSetupViewer} from './rig-setup-viewer.js?v=3.4.0';
 import {captureRigRestPose,createRigRefinementViewer} from './rig-refinement-viewer.js?v=2';
 import {createCreatureRigViewer} from './creature-rig-viewer.js?v=rig-upgrades';
@@ -988,7 +988,7 @@ function startCreatureTrial(job, preview) {
     mixer.addEventListener('finished', onClipFinished);
   }
   mixer.stopAllAction();
-  followClipRoot(creatureTrialRoot(preview, nodes));
+  followClipRoot(creatureTrialRoot(preview, nodes), preview.motion);
   const action = playCreatureTrial(mixer, clip, preview.loop);
   creatureTrialPlayback = {clip, previous};
   clipAction = action;
@@ -1026,9 +1026,9 @@ function stopCreatureTrial() {
   }
 }
 
-function followClipRoot(root) {
+function followClipRoot(root, motion) {
   clipCameraFollow?.clear();
-  clipCameraFollow = root ? createCreatureCameraFollow(root, camera, controls.target) : null;
+  clipCameraFollow = root ? createCreatureCameraFollow(root, camera, controls.target, motion === 'jellyfish_turn') : null;
 }
 
 function resetTravelingClip() {
@@ -1070,7 +1070,7 @@ function selectClip(index) {
   const clip = clips[index];
   if (!mixer || !clip) return;
   mixer.stopAllAction();
-  followClipRoot(savedCreatureRoots.get(clip));
+  followClipRoot(savedCreatureRoots.get(clip), clip.userData?.trellis_creature_motion?.effective_motion);
   clipAction = playCreatureTrial(mixer, clip, clip.userData?.trellis_creature_motion?.loop !== false);
   mixer.update(0);
   clipCameraFollow?.update();

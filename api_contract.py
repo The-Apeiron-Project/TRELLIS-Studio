@@ -315,7 +315,8 @@ class RigRefinement(Contract):
 class CreatureMotion(Contract):
     revision: str = Field(pattern=r'^[0-9]{1,24}$')
     motion: Literal['test', 'quadruped', 'quadruped_walk', 'quadruped_trot', 'quadruped_alert',
-                    'quadruped_walk_stop', 'bird_flight', 'bird_glide', 'bird_flap_glide', 'serpentine', 'winged', 'swim']
+                    'quadruped_walk_stop', 'bird_flight', 'bird_glide', 'bird_flap_glide', 'serpentine', 'winged', 'swim',
+                    'serpent_straight', 'serpent_slither', 'jellyfish_pulse', 'jellyfish_turn']
     name: str | None = None
     duration_s: float | None = Field(default=None, ge=2, le=12)
     amplitude: float | None = Field(default=None, ge=.1, le=2)

@@ -11,10 +11,13 @@ from unicodedata import category
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from creature_rig import BODY_PRESET_FAMILY
 from creature_rig_detection import detect_creature_glb
 from generated_motion import _write_atomic, append_access, gltf_rig, verify_preservation
 from glb_data import accessor, read
 from quadruped_walk import plan_walk, rest_surface, solve_alert, solve_trot, solve_walk, solve_walk_stop
+from snake_motion import snake_plan, solve_snake
+from jellyfish_motion import jellyfish_plan, solve_jellyfish
 from studio_import import animation_recipe
 
 
@@ -28,11 +31,15 @@ MOTIONS = {
     'quadruped_walk_stop': ('Quadruped walk and stop', 'Walk forward, settle all four paws and hold the final stance.'),
     'quadruped': ('Creature quadruped stride', 'A geometric four-leg stride preview without foot-contact locking.'),
     'serpentine': ('Creature serpentine wave', 'A length-weighted wave along one continuous articulated chain.'),
+    'serpent_straight': ('Serpent straight crawl', 'Crawl forward with a subtle ripple along the body.'),
+    'serpent_slither': ('Serpent S-slither', 'Travel forward as S-shaped bends pass from head to tail.'),
     'bird_flight': ('Bird flight', 'An in-place flight loop with measured wing chains, coordinated flaps and body lift.'),
     'bird_glide': ('Bird glide', 'Glide forward on outstretched wings with a gentle descent.'),
     'bird_flap_glide': ('Bird flap and glide', 'Three coordinated wingbeats lead into a steady forward glide.'),
     'winged': ('Creature wing flap', 'A flap preview for two distinct lateral joint chains.'),
     'swim': ('Creature swim', 'The bell contracts quickly, reopens slowly and sends a delayed wave down the trailing branches.'),
+    'jellyfish_pulse': ('Jellyfish slow pulse', 'Hover as the bell contracts and opens slowly, with the tentacles trailing behind.'),
+    'jellyfish_turn': ('Jellyfish turning swim', 'Pulse twice and tilt the bell to steer into a new direction.'),
 }
 DEFAULTS = dict(motion='test', duration_s=4., amplitude=1., cycles=2, phase_lag=.45, travel_m=0.)
 LIMITS = dict(duration_s=[2., 12.], amplitude=[.1, 2.], cycles=[1, 4],
@@ -40,8 +47,8 @@ LIMITS = dict(duration_s=[2., 12.], amplitude=[.1, 2.], cycles=[1, 4],
 GAIT_SOLVERS = {'quadruped_walk': solve_walk, 'quadruped_trot': solve_trot,
                 'quadruped_alert': solve_alert, 'quadruped_walk_stop': solve_walk_stop}
 BIRD_MOTIONS = frozenset({'bird_flight', 'bird_glide', 'bird_flap_glide'})
-ONE_SHOT_MOTIONS = frozenset({'quadruped_walk_stop', 'bird_flap_glide'})
-FIXED_CYCLES = {'quadruped_alert': 1, 'bird_glide': 1, 'bird_flap_glide': 3}
+ONE_SHOT_MOTIONS = frozenset({'quadruped_walk_stop', 'bird_flap_glide', 'jellyfish_turn'})
+FIXED_CYCLES = {'quadruped_alert': 1, 'bird_glide': 1, 'bird_flap_glide': 3, 'jellyfish_turn': 2}
 MOTION_DEFAULTS = {
     'quadruped_trot': {'cycles': 4},
     'quadruped_alert': {'cycles': 1},
@@ -49,6 +56,10 @@ MOTION_DEFAULTS = {
     'bird_flight': {'cycles': 4, 'duration_s': 3.},
     'bird_glide': {'cycles': 1},
     'bird_flap_glide': {'cycles': 3, 'duration_s': 5.},
+    'serpent_straight': {'duration_s': 4.},
+    'serpent_slither': {'duration_s': 4.},
+    'jellyfish_pulse': {'duration_s': 6., 'cycles': 1},
+    'jellyfish_turn': {'duration_s': 5., 'cycles': 2},
 }
 
 
@@ -75,6 +86,8 @@ def validate_creature_motion_recipe(value):
         raise ValueError('Allow at least 1.25 seconds per walking cycle and 0.8 seconds to hold the final stance.')
     if motion == 'bird_flap_glide' and result['duration_s'] < 4.:
         raise ValueError('Allow at least four seconds for three wingbeats and a terminal glide.')
+    if motion == 'jellyfish_turn' and result['duration_s'] < 3.:
+        raise ValueError('Allow at least three seconds for the two steering pulses.')
     if result['motion'] != 'swim' and (result['phase_lag'] != .45 or result['travel_m'] != 0):
         raise ValueError('Phase lag and vertical travel are available for swimming only.')
     if 'name' in result:
@@ -563,12 +576,29 @@ def _bell_tracks(rig, topology, amount, translations):
     return scales
 
 
+def _body_plan(family, rig, data, binary):
+    if family == 'serpentine':
+        return snake_plan(rig, data, binary)
+    return jellyfish_plan(rig, _swimmer(rig))
+
+
+def _body_tracks(family, rig, plan, times, options):
+    continuous = partial(_continuous, loop=options['motion'] not in ONE_SHOT_MOTIONS)
+    if family == 'serpentine':
+        return solve_snake(rig, plan, times, options, continuous)
+    return solve_jellyfish(rig, plan, times, options, continuous, bell_tracks=_bell_tracks)
+
+
 def _solve(rig, data, binary, options):
     frames = round(options['duration_s']*FPS)
     computations = np.arange(frames+1, dtype=float)
     phase = (computations % frames) / frames
     times = np.linspace(0, options['duration_s'], frames+1, dtype='<f4')
     rotations, translations, scales = {}, {}, {}
+    family = BODY_PRESET_FAMILY.get(options['motion'])
+    if family:
+        tracks = _body_tracks(family, rig, _body_plan(family, rig, data, binary), times, options)
+        return (times, *tracks)
     gait_solver = GAIT_SOLVERS.get(options['motion'])
     if gait_solver:
         walk = _planned_walk(rig, data, binary, _detect_rig(rig, data, binary))
@@ -675,9 +705,23 @@ def creature_motion_capabilities(source):
         plan = _planned_walk(rig, data, binary, detection)
     except (ValueError, np.linalg.LinAlgError) as error:
         plan_error = str(error)
+    body_plans, body_errors = {}, {}
+    for family in dict.fromkeys(BODY_PRESET_FAMILY.values()):
+        try:
+            body_plans[family] = _body_plan(family, rig, data, binary)
+        except (ValueError, np.linalg.LinAlgError) as error:
+            body_errors[family] = str(error)
     for motion, (name, description) in MOTIONS.items():
         try:
-            if motion in GAIT_SOLVERS:
+            if motion in BODY_PRESET_FAMILY:
+                family = BODY_PRESET_FAMILY[motion]
+                if family in body_errors:
+                    raise ValueError(body_errors[family])
+                defaults = _motion_defaults(motion)
+                times = np.linspace(0., defaults['duration_s'], round(defaults['duration_s'] * FPS) + 1, dtype='<f4')
+                rotations, translations, scales, _ = _body_tracks(family, rig, body_plans[family], times, defaults)
+                animated = rotations.keys() | translations.keys() | scales.keys()
+            elif motion in GAIT_SOLVERS:
                 if plan is None:
                     raise ValueError(plan_error)
                 defaults = _motion_defaults(motion)
@@ -713,8 +757,18 @@ def creature_motion_capabilities(source):
             entry['limits'] = {'duration_s': [3., LIMITS['duration_s'][1]]}
         if motion == 'bird_flap_glide':
             entry['limits'] = {'duration_s': [4., LIMITS['duration_s'][1]]}
+        if motion == 'jellyfish_turn':
+            entry['limits'] = {'duration_s': [3., LIMITS['duration_s'][1]]}
         result['motions'].append(entry)
     result['available'] = any(item['available'] for item in result['motions'])
+    recognized = {BODY_PRESET_FAMILY[item['id']] for item in result['motions']
+                  if item['available'] and item['id'] in BODY_PRESET_FAMILY}
+    if detection['status'] != 'detected' and len(recognized) == 1:
+        family, = recognized
+        reason = ('A weighted, elongated body chain was recognized.' if family == 'serpentine' else
+                  'A weighted bell with trailing radial branches was recognized.')
+        result['creature_family'] = dict(status='detected', family=family, reason=reason,
+                                         evidence={'joints': len(rig.joints), 'source': 'skinned_model'})
     if not result['available']:
         result['reason'] = 'No supported articulated motion was recognized on this rig.'
     return result
@@ -773,11 +827,16 @@ def write_creature_clip(source, destination, recipe):
     trot = motion == 'quadruped_trot'
     bird = motion in BIRD_MOTIONS
     gliding = bird and motion != 'bird_flight'
-    new_motion = motion in (ONE_SHOT_MOTIONS | FIXED_CYCLES.keys())
+    body_family = BODY_PRESET_FAMILY.get(motion)
+    new_motion = bool(body_family) or motion in (ONE_SHOT_MOTIONS | FIXED_CYCLES.keys())
     root_motion = ('forward_and_vertical' if gliding else 'forward' if locomotion else
                    'looped_vertical_drift' if bird or options['travel_m'] else 'in_place')
     version = 6 if new_motion else 5 if bird else 4 if trot else 3 if locomotion else 2 if scales else 1
     motion_metadata = dict(version=version, recipe=saved_recipe, effective_motion=motion)
+    if body_family:
+        root_motion = ('forward' if body_family == 'serpentine' else
+                       'forward_and_vertical' if motion == 'jellyfish_turn' else 'in_place')
+        motion_metadata.update(version=7, root_motion=root_motion, family=body_family)
     if new_motion:
         motion_metadata.update(loop=motion not in ONE_SHOT_MOTIONS, root_node=rig.root)
     if locomotion:

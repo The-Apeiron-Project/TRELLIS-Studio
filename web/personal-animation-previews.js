@@ -39,7 +39,11 @@ export function createPersonalMotionPreviews({landscape=false}={}){
   if(!card.loop)card.action.paused=false;
   scene.add(card.model);card.mixer.setTime(card.elapsed);card.model.updateMatrixWorld(true);
   const center=card.center.clone();
-  if(card.root){card.root.getWorldPosition(v);center.x+=v.x-card.rootStart.x;center.z+=v.z-card.rootStart.z;}
+  if(card.root){
+   card.root.getWorldPosition(v).sub(card.rootStart);
+   if(!card.followHeight)v.y=0;
+   center.add(v);
+  }
   grid.position.y=card.floor;camera.position.copy(center).add(card.eye);camera.lookAt(center);renderer.render(scene,camera);
   card.context.clearRect(0,0,width,height);card.context.drawImage(renderer.domElement,0,0);scene.remove(card.model);
   if(!card.loop&&card.elapsed>=card.duration){card.playing=false;card.paused=true;card.updateToggle();}
@@ -92,7 +96,9 @@ export function createPersonalMotionPreviews({landscape=false}={}){
      card.eye=new THREE.Vector3(.6,.24,1).setLength(1.12*radius/Math.sin(fitFov));
     }else card.eye=new THREE.Vector3(h*.9,h*.28,h*1.95);
     card.floor=box.min.y-.002;
-    card.root=motion.preview_root?card.model.getObjectByName(motion.preview_root):null;
+    const rootName=motion.preview_root;
+    card.root=rootName?card.model.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(rootName)):null;
+    card.followHeight=motion.id==='jellyfish_turn';
     card.rootStart=card.root?.getWorldPosition(new THREE.Vector3())||new THREE.Vector3();
     card.mixer=new THREE.AnimationMixer(card.model);card.duration=animation.duration;
     card.loop=(motion.loop??animation.userData?.trellis_creature_motion?.loop)!==false;

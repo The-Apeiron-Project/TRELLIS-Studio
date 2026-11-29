@@ -83,7 +83,7 @@ $taskRequired+=@('native_ultratex/dependencies.py','native_ultratex/options.py',
 $taskRequired+=@('rig_profiles_blender.py','creature_rig.py','creature_motion.py','creature_verification.py',
     'UniRig/apply-creature.py','web/creature-rig-editor.js','web/creature-rig-viewer.js',
     'creature_motion_edit.py','web/creature-motions.js')
-$taskRequired+=@('creature_rig_detection.py','quadruped_walk.py')
+$taskRequired+=@('creature_rig_detection.py','quadruped_walk.py','jellyfish_motion.py','snake_motion.py')
 $taskRequired+=@('collection_preview.py','collection_preview_renderer.py','web/collection-previews.js',
     'web/collection-preview-capture.js','web/collection-preview-render.js')
 $taskRequired+=@('figure_master_repair.py','ultratex_runtime.py','ultratex_worker.py','web/texture-methods.js',

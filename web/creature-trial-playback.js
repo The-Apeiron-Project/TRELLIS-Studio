@@ -42,7 +42,8 @@ export function creatureTrialRoot(preview, nodes) {
     nodes, preview.root_node);
 }
 
-const travelingPresets = new Set(['quadruped_walk_stop', 'bird_glide', 'bird_flap_glide']);
+const travelingPresets = new Set(['quadruped_walk_stop', 'bird_glide', 'bird_flap_glide',
+  'serpent_straight', 'serpent_slither', 'jellyfish_turn']);
 
 export function savedCreatureMotionRoot(animation, nodes) {
   const motion = animation?.extras?.trellis_creature_motion;
@@ -63,13 +64,13 @@ function translatedCreatureRoot(translatedIds, nodes, declaredId) {
   });
 }
 
-export function createCreatureCameraFollow(root, camera, target) {
+export function createCreatureCameraFollow(root, camera, target, followHeight = false) {
   const origin = root.getWorldPosition(new THREE.Vector3());
   const offset = new THREE.Vector3(), position = new THREE.Vector3();
   return {
     update() {
       root.getWorldPosition(position).sub(origin);
-      position.y = 0;
+      if (!followHeight) position.y = 0;
       camera.position.sub(offset).add(position);
       target.sub(offset).add(position);
       offset.copy(position);

@@ -23,7 +23,11 @@ class CreaturePresetCatalogue(unittest.TestCase):
             'bird_glide': ('bird', 'Bird glide', 4., 'bone_0'),
             'bird_flap_glide': ('bird', 'Bird flap and glide', 5., 'bone_0'),
             'swim': ('jellyfish', 'Creature swim', 4., 'Bell'),
+            'jellyfish_pulse': ('jellyfish', 'Jellyfish slow pulse', 6., 'Bell'),
+            'jellyfish_turn': ('jellyfish', 'Jellyfish turning swim', 5., 'Bell'),
             'serpentine': ('serpentine', 'Creature serpentine wave', 4., 'Serpent head'),
+            'serpent_straight': ('serpentine', 'Serpent straight crawl', 4., 'Serpent head'),
+            'serpent_slither': ('serpentine', 'Serpent S-slither', 4., 'Serpent head'),
         }
         app = FastAPI()
         install(app, ROOT)
@@ -40,7 +44,7 @@ class CreaturePresetCatalogue(unittest.TestCase):
                 with self.subTest(route=base, preset=card['id']):
                     self.assertEqual((card['family'], card['clip_name'], card['duration_s'], card['preview_root']),
                                      (family, name, seconds, root))
-                    self.assertEqual(card['loop'], card['id'] not in {'quadruped_walk_stop', 'bird_flap_glide'})
+                    self.assertEqual(card['loop'], card['id'] not in {'quadruped_walk_stop', 'bird_flap_glide', 'jellyfish_turn'})
                     self.assertTrue(card['description'].strip())
                     self.assertTrue(card['preview_url'].startswith(f'{base}/previews/{family}.glb?v='))
                     if family not in assets:
