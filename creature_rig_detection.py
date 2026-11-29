@@ -392,6 +392,132 @@ def _detect_bird(heads, parents, children, names, floor, height, evidence, surfa
                    legs=sides(feet), wings=sides(wings))
 
 
+def _descendants(roots, children):
+    pending, found = list(roots), set()
+    while pending:
+        joint = pending.pop()
+        found.add(joint)
+        pending.extend(children[joint])
+    return found
+
+
+def _rear_tail(heads, parents, children, rear, axis, centre, length, width):
+    left, right = (path[0] for path in rear)
+    pelvis = parents[left]
+    if pelvis is None or parents[right] != pelvis:
+        return []
+    lateral = np.array([axis[1], -axis[0]])
+    found = []
+    for joint in children[pelvis]:
+        if joint in (left, right):
+            continue
+        path = [joint]
+        while len(children[path[-1]]) == 1:
+            path.extend(children[path[-1]])
+        if len(path) < 3 or children[path[-1]]:
+            continue
+        offsets = np.array([heads[index][[0, 2]] - centre for index in path])
+        rearward = offsets @ -axis
+        if (abs(offsets[0] @ lateral) < .40 * width and rearward[0] > .16 * length
+                and rearward[1] > rearward[0] + .06 * length
+                and max(rearward) > .80 * length):
+            found.append(path)
+    return found[0] if len(found) == 1 else []
+
+
+def _duplicate_wings(keep, other, heads, children, height):
+    # A bat-like finger fan starts at the wrist. Only coincide-at-the-shoulder
+    # predictions with a second matching elbow AND wrist may be merged.
+    if len(other) != len(keep) or len(keep) < 4:
+        return False
+    gap = [np.linalg.norm(heads[a] - heads[b]) / height for a, b in zip(keep, other)]
+    if max(gap[:-1]) > .045 or gap[-1] > .18:
+        return False
+    extras = _descendants([other[0]], children) - set(other)
+    return all(np.linalg.norm(heads[j] - heads[other[-2]]) < .15 * height for j in extras)
+
+
+def _dragon_wings(pairs, heads, children, named, lateral, centre, width, floor, height):
+    def wing_path(path):
+        if len(path) < 3:
+            return False
+        tokens = set.union(*(named[j] for j in _descendants([path[0]], children)))
+        if tokens & HUMANOID_HAND:
+            return False
+        tip = heads[path[-1]]
+        rises = max(heads[j][1] for j in path) - heads[path[0]][1] > .10 * height
+        return (tip[1] > floor + .44 * height and (rises or bool(tokens & WING))
+                and abs((tip[[0, 2]] - centre) @ lateral) > 1.1 * width)
+
+    eligible = [(trunk, wings) for _, trunk, wings, wing_axis, _ in pairs
+                if abs(wing_axis @ lateral) > .93 and all(wing_path(p) for p in wings)]
+    trunks = {trunk for trunk, _ in eligible}
+    if len(trunks) != 1:
+        return None
+    candidates = {path[0]: path for _, wings in eligible for path in wings}
+    wings, duplicates = {}, []
+    for side, sign in (('left', 1), ('right', -1)):
+        paths = [p for p in candidates.values() if (heads[p[-1]][[0, 2]] - centre) @ lateral * sign > 0]
+        paths.sort(key=lambda p: len(_descendants([p[0]], children)), reverse=True)
+        if not paths or not all(_duplicate_wings(paths[0], p, heads, children, height) for p in paths[1:]):
+            return None
+        wings[side] = paths[0]
+        duplicates.extend(p[0] for p in paths[1:])
+    return trunks.pop(), wings, duplicates
+
+
+def _detect_dragon(heads, parents, children, names, chains, floor, height, evidence):
+    if len(chains) not in (4, 5):
+        return None
+    pairs = _lateral_branches(heads, parents, children, floor, height)
+    if not pairs:
+        return None
+    named = {j: _tokens(n) for j, n in names.items()}
+    layouts = []
+    for four in combinations(chains, 4):
+        for pairing in AXLE_PAIRINGS:
+            footprint = _axles(heads, four, pairing, height)
+            if footprint is None:
+                continue
+            axis, centre, length, width = footprint
+            for direction, (rear, front) in ((1, pairing), (-1, pairing[::-1])):
+                forward = direction * axis
+                tail = _rear_tail(heads, parents, children, [four[i] for i in rear],
+                                  forward, centre, length, width)
+                if not tail or any(x not in four and x[0] != tail[0] for x in chains):
+                    continue
+                lateral = np.array([forward[1], -forward[0]])
+                fitted = _dragon_wings(pairs, heads, children, named, lateral, centre, width, floor, height)
+                if fitted is None:
+                    continue
+                trunk, wings, duplicates = fitted
+                wing_roots = [p[0] for p in wings.values()] + duplicates
+                blocked = _descendants(wing_roots, children) | set(tail)
+                # Direction must agree with independent evidence from the
+                # neck/head or the named legs, even when the tail curls back.
+                remaining = {j: point for j, point in heads.items() if j not in blocked}
+                sign, why = _oriented_axis(remaining, parents, named, four, pairing, footprint, height)
+                if sign != direction:
+                    continue
+                legs = {}
+                for end, axle in (('front', front), ('hind', rear)):
+                    for i in axle:
+                        side = 'left' if (heads[four[i][0]][[0, 2]] - centre) @ lateral > 0 else 'right'
+                        legs[f'{end}_{side}'] = four[i]
+                layouts.append((wings, legs, tail, forward, why, trunk, duplicates))
+    if len(layouts) != 1:
+        return None
+    wings, legs, tail, forward, why, trunk, duplicates = layouts[0]
+    details = dict(evidence, candidate_family='dragon', support_chains=4, trunk=trunk, orientation=why)
+    if duplicates:
+        details['overlapping_wing_roots'] = duplicates
+        return _report('ambiguous', 'The predicted skeleton has overlapping chains on one wing.', details)
+    result = _report('detected', 'Four legs, two independent wings and an articulated tail were recognized.',
+                     details, family='dragon', wings=wings, legs=legs,
+                     forward=[float(forward[0]), 0., float(forward[1])])
+    return dict(result, tail=tail)
+
+
 def _detect(heads, parents, names, surface_points=None):
     evidence = dict(joints=len(heads))
     if len(heads) < 7:
@@ -405,6 +531,10 @@ def _detect(heads, parents, names, surface_points=None):
         children[parent].append(joint)
     chains, branched = _support_chains(heads, parents, children, floor, height)
     evidence['support_chains'] = len(chains)
+    if not branched:
+        dragon = _detect_dragon(heads, parents, children, names, chains, floor, height, evidence)
+        if dragon is not None:
+            return dragon
     if branched or len(chains) > 4:
         return _report('ambiguous', 'The ground-level joint branches do not identify four individual paws.', evidence)
     if len(chains) != 4:
@@ -483,6 +613,24 @@ def detect_creature_draft(bones, *, coordinate_system='gltf'):
             x, y, z = report['forward']
             report['forward'] = [x, -z, y]
     return report
+
+
+def normalize_predicted_wings(bones):
+    """Collapse duplicate predictions only on an otherwise complete six-limb draft."""
+    diagnosis = detect_creature_draft(bones)
+    repeated = diagnosis['evidence'].get('overlapping_wing_roots')
+    if not repeated:
+        return bones, diagnosis
+    children = defaultdict(list)
+    for bone in bones:
+        children[bone['parent']].append(bone['name'])
+    omitted = _descendants([bones[index]['name'] for index in repeated], children)
+    fitted = [b for b in bones if b['name'] not in omitted]
+    checked = detect_creature_draft(fitted)
+    if checked['family'] != 'dragon':
+        return bones, diagnosis
+    checked['evidence']['duplicate_wing_bones_removed'] = len(omitted)
+    return fitted, checked
 
 
 def detect_creature_glb(document, *, surface_points=None):

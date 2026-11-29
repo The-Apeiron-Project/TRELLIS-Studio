@@ -9,7 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from creature_rig_detection import detect_creature_draft, detect_creature_glb
+from creature_rig_detection import detect_creature_draft, detect_creature_glb, normalize_predicted_wings
 
 
 def bone(name, parent, x, y, z):
@@ -107,6 +107,56 @@ def perched_bird(*, reverse_toe=False, hooked=True):
 
 
 class CreatureRigDetectionTest(unittest.TestCase):
+    def dragon(self, duplicated=False):
+        bones, legs = stand()
+        def chain(points):
+            path, parent = [], 'root'
+            for xyz in points:
+                path.append(len(bones))
+                name = f'joint_{len(bones)}'
+                bones.append(bone(name, parent, *xyz))
+                parent = name
+            return path
+        left = [(.18, 1.08, .17), (.58, 1.13, .16), (.84, 1.25, .12), (1.30, 1.17, -.10)]
+        wings = {'left': chain(left), 'right': chain([(-x,y,z) for x,y,z in left])}
+        # The curved terminal tail enters the floor band and resembles a fifth support.
+        tail = chain([(0., .92, -.52), (.12, .70, -.90), (.40, .45, -1.32), (.74, .12, -1.18)])
+        if duplicated:
+            chain([(x+.015, y, z+.01) for x,y,z in left])
+        return bones, wings, legs, tail
+
+    def test_six_limb_dragon_keeps_tail_out_of_floor_contacts(self):
+        bones, wings, legs, tail = self.dragon()
+        actual = detect_creature_draft(bones)
+        self.assertEqual((actual['family'], actual['legs'], actual['wings'], actual['tail']),
+                         ('dragon', legs, wings, tail))
+        document = as_document(bones, rotate_deg=38, scale=.4, translate=[2., 1., -3.])
+        glb = detect_creature_glb(document)
+        self.assertEqual(glb['family'], 'dragon')
+        self.assertEqual(glb['tail'], [j+1 for j in tail])
+        self.assertEqual(glb['legs'], {k:[j+1 for j in v] for k,v in legs.items()})
+        self.assertEqual(glb['wings'], {k:[j+1 for j in v] for k,v in wings.items()})
+        np.testing.assert_allclose(glb['forward'], [math.sin(math.radians(38)),0.,math.cos(math.radians(38))])
+
+    def test_only_overlapping_predicted_chain_is_removed_before_skinning(self):
+        bones, wings, _, _ = self.dragon(duplicated=True)
+        self.assertEqual(detect_creature_draft(bones)['status'], 'ambiguous')
+        fit, report = normalize_predicted_wings(bones)
+        self.assertEqual(fit, bones[:-4])
+        self.assertEqual(report['wings'], wings)
+        self.assertEqual(report['evidence']['duplicate_wing_bones_removed'], 4)
+        self.assertIs(normalize_predicted_wings(fit)[0], fit)
+        for entry in bones[-4:]:
+            entry['head'][2] -= .28
+        self.assertIs(normalize_predicted_wings(bones)[0], bones)
+        self.assertNotEqual(detect_creature_draft(bones)['family'], 'dragon')
+
+    def test_hybrid_with_hands_has_no_dragon_wing_preset(self):
+        bones, wings, _, _ = self.dragon()
+        for side, path in wings.items():
+            bones[path[-1]]['name'] = f'{side}_hand'
+        self.assertNotEqual(detect_creature_draft(bones)['family'], 'dragon')
+
     def test_perched_bird_keeps_drooping_wings_and_direction_on_an_unnamed_rig(self):
         bones, wings = perched_bird()
         draft = detect_creature_draft(bones)

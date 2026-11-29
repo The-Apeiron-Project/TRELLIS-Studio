@@ -145,16 +145,17 @@ try:
         command=['wsl.exe','-d',distro,'--exec','setsid','--wait','bash',linux_path((ROOT/'UniRig'/'run-model.sh').resolve()),linux_path(JOB)]
         subprocess.run(command,stdout=sys.stdout,stderr=subprocess.STDOUT,check=True,timeout=2400,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         if creature_phase == 'draft':
-            from creature_rig import validate_creature_bones
-            from creature_rig_detection import detect_creature_draft
+            from creature_rig_detection import normalize_predicted_wings
 
             preview = json.loads((JOB / 'rig-preview.json').read_text(encoding='utf-8'))
-            bones = validate_creature_bones(preview.get('bones'))
             if preview.get('aligned_to_model') is not True or not (work / 'skeleton.fbx').is_file():
                 raise ValueError('UniRig did not produce an aligned creature skeleton to edit.')
+            bones, family = normalize_predicted_wings(preview.get('bones'))
+            if bones is not preview['bones']:
+                write(JOB / 'rig-preview.json', dict(preview, bones=bones))
             result = dict(rigged=False, rig_phase='draft', bones=len(bones),
                           creature_rig=dict(phase='draft', editable=True), rig_engine='UniRig',
-                          creature_family=detect_creature_draft(bones))
+                          creature_family=family)
             write(JOB / 'result.json', result)
             status('done', 'Creature skeleton ready to edit', 100, rig_phase='draft', result=result)
             sys.exit(0)
