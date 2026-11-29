@@ -87,6 +87,22 @@ def run():
     with isolated_workspace('same-card-motion') as private:
         import app
         app.STUDIO.workspace.queue['paused']=True
+        # A poll that coincides with a Windows status replacement should return the published state.
+        operation_id = 'a' * 32
+        operation = app.animation_operations_root() / operation_id
+        write(operation/'status.json', {'state': 'done'})
+        write(operation/'operation.json', {'model_id': 'b' * 32})
+        text = Path.read_text
+        reads = []
+        def contend(path, *args, **kwargs):
+            if path == operation/'status.json':
+                reads.append(path)
+                if len(reads) == 1:
+                    raise PermissionError('Status is being replaced')
+            return text(path, *args, **kwargs)
+        with patch.object(app, 'WORKSPACE_CONFIG', {'mode': 'server'}), patch.object(Path, 'read_text', contend):
+            assert app.animation_operation(operation_id)['state'] == 'done'
+        assert len(reads) == 2
         skeleton=skeleton_fixture();source=private/'canonical';source.mkdir()
         roots=np.tile([0.,1.,0.],(60,1));roots[:,2]=np.linspace(0,.25,60)
         rotations=np.zeros((60,30,4));rotations[:,:,3]=1

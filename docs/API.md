@@ -198,6 +198,48 @@ can set name, duration, amplitude and cycle count. Jellyfish swim also accepts
 `status_url`. The operation appends a clip to the same model and uses its
 existing skin and skeleton.
 
+Use the same settings and revision with `POST /models/{id}/creature-motions/preview`
+to try the motion on the loaded model. The response contains the clip name, duration,
+loop flag, root node index (`root_node`), shared key times in seconds and linear animation tracks. Each track addresses
+a glTF node index and transform property and supplies flattened glTF values. Preview
+runs on CPU, leaves the model intact and uses zero generation credits. If the revision
+changes, reload the model and its motion options before trying or saving the clip.
+
+Four more presets fit the existing skin. `quadruped_alert` loops with planted paws.
+`quadruped_walk_stop` ends in a held stance. `bird_glide` keeps the wings extended.
+`bird_flap_glide` makes three wingbeats followed by a glide. For a model's available
+motions, `fixed_cycles` identifies a preset with a fixed count and `loop` selects repeat
+or single playback. The preset catalogue also includes this playback flag.
+
+On a bird rig with hanging wings and a recognizable neck and beak, the flight
+presets pitch the torso forward, stabilize the head and tuck the feet for flight.
+These adjustments animate the existing joints. If the tail follows the feet,
+inspect the tail feathers' skin weights on a copy of the model.
+
+`centaur_walk` moves forward in a four-beat loop and swings the arms above four
+independent leg chains. The contact report includes stance drift and mid-swing
+clearance for each hoof, the footfall order and the fraction of each stride
+spent on the ground. The preset runs on CPU in both editions.
+
+`dragon_flap_glide` plays three synchronized wingbeats followed by a forward
+glide. It requires a recognized winged quadruped with four separate weighted
+legs and two articulated wings. The legs fold in flight, and an articulated
+tail follows the beats. Its default duration is five seconds.
+
+On a compatible skinned model, `serpent_straight` and `serpent_slither` travel
+along the ground. `jellyfish_pulse` hovers through a slow bell contraction.
+`jellyfish_turn` plays once, using two pulses to change direction over at least
+three seconds. The model's motion options report the fitted family as
+`serpentine` or `jellyfish` when the corresponding anatomy is recognized.
+These presets run on CPU in both editions.
+
+`fish_swim` fits a forward swim to a compatible fish spine and tail. Its default
+is three tail beats in four seconds. `hexapod_walk` fits a level-ground walk to
+three pairs of legs, alternating the front and rear feet on one side with the
+middle foot on the other. Its default is two cycles in four seconds. Both clips
+loop and carry forward root motion. On compatible skinned models, motion
+capabilities return the family `fish` or `hexapod`, respectively.
+
 `quadruped_walk` fits a forward-travelling walk to four separate paws.
 `quadruped_trot` alternates diagonal pairs and defaults to four cycles in four
 seconds. Both verify skinned contacts on flat ground. The result reports root

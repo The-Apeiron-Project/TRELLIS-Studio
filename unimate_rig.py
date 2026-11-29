@@ -11,6 +11,7 @@ from glb_data import accessor
 
 
 MIN_JOINTS, MAX_JOINTS = 5, 71
+NATIVE_CREATURE_FAMILIES = frozenset({'bird', 'quadruped', 'dragon', 'centaur'})
 HUMAN = dict(root='Hips', spine='Spine', spine_1='Spine', spine_2='Spine', neck='Neck', head='Head')
 LIMBS = dict(leg='Thigh', shin='Shin', foot='Foot', toe='Toe', clavicle='Shoulder',
              arm='Upper Arm', forearm='Forearm', hand='Hand', forearm_twist='Forearm Twist')
@@ -86,14 +87,14 @@ def humanoid_plan(mapping, names, hierarchy, heads):
 def creature_plan(document, names, hierarchy, heads, root, surface_points):
     report = detect_creature_glb(document, surface_points=surface_points)
     family = report['family']
-    if report['status'] != 'detected' or family not in ('bird', 'quadruped'):
+    if report['status'] != 'detected':
         raise ValueError(report['reason'])
+    if family not in NATIVE_CREATURE_FAMILIES:
+        raise ValueError('UniMate supports recognized birds, quadrupeds, four-legged dragons with two wings, and centaurs.')
     forward = np.array(report['forward'], dtype=float)
     legs = report['legs']
     if family == 'bird':
-        wings = report['wings']
-        left, right = (wings[side][0] for side in ('left', 'right'))
-        leg_parts = ('Thigh', 'Shin', 'Foot', 'Toe')
+        left, right = (report['wings'][side][0] for side in ('left', 'right'))
     else:
         pairs = [(legs[f'{end}_right'][0], legs[f'{end}_left'][0]) for end in ('hind', 'front')]
         right, left = max(pairs, key=lambda pair: float(facing_from_pair(heads, *pair) @ forward))
@@ -104,16 +105,79 @@ def creature_plan(document, names, hierarchy, heads, root, surface_points):
     labels = {root: 'Hips'}
     for role, chain in legs.items():
         side = role.rsplit('_', 1)[-1].title()
-        if family == 'quadruped':
+        if family == 'centaur':
+            front = role.startswith('front_')
+            for joint in chain[:-1]:
+                labels[joint] = f'{side} Front Leg' if front else f'{side} Hind Leg'
+            labels[chain[-1]] = f'{side} Front Hoof' if front else f'{side} Rear Hoof'
+            continue
+        if family == 'bird':
+            leg_parts = ('Thigh', 'Shin', 'Foot', 'Toe')
+        else:
             leg_parts = (('Upper Arm', 'Forearm', 'Hand', 'Finger') if role.startswith('front_')
                          else ('Thigh', 'Shin', 'Foot', 'Toe') if len(chain) <= 3
                          else ('Thigh', 'Shin', 'Fetlock', 'Foot', 'Toe'))
         for step, j in enumerate(chain):
             labels[j] = f'{side} {leg_parts[min(step, len(leg_parts) - 1)]}'
-    if family == 'bird':
-        for side, chain in wings.items():
+    children = defaultdict(set)
+    for j, parent in hierarchy.items():
+        children[parent].add(j)
+    if family == 'centaur':
+        torso = report['torso']
+        for joint in torso:
+            if joint != root:
+                labels[joint] = 'Spine'
+        if len(torso) > 1 and torso[-2] != root:
+            labels[torso[-2]] = 'Chest'
+        if torso[-1] != root:
+            labels[torso[-1]] = 'Neck'
+        head = report['head']
+        labels[head] = 'Head'
+        pending = list(children[head])
+        while pending:
+            joint = pending.pop()
+            labels[joint] = 'Head' if children[joint] else 'Head End'
+            pending.extend(children[joint])
+        for side, arm in report['arms'].items():
+            side = side.title()
+            parts = ('Shoulder', 'Upper Arm', 'Forearm', 'Hand') if len(arm) >= 4 else ('Upper Arm', 'Forearm', 'Hand')
+            # A low clavicle helper can lead from the chest to the fitted shoulder.
+            shoulder_parent = hierarchy[arm[0]]
+            if shoulder_parent is not None and shoulder_parent not in torso and children[shoulder_parent] == {arm[0]}:
+                labels[shoulder_parent] = f'{side} Shoulder'
+            for joint, part in zip(arm, parts):
+                labels[joint] = f'{side} {part}'
+            wrist = arm[min(len(arm), len(parts)) - 1]
+            fingers = list(children[wrist])
+            while fingers:
+                joint = fingers.pop()
+                labels[joint] = f'{side} Finger' if children[joint] else f'{side} Finger End'
+                fingers.extend(children[joint])
+    for side, chain in report.get('wings', {}).items():
+        if family == 'dragon':
+            # A dragon membrane can have several fingers below one wing root.
+            pending = [chain[0]]
+            while pending:
+                joint = pending.pop()
+                labels[joint] = f'{side.title()} Wing' + ('' if children[joint] else ' End')
+                pending.extend(children[joint])
+        else:
             labels.update({j: f'{side.title()} Wing' for j in chain})
             labels[chain[-1]] += ' End'
+    tail = report.get('tail', [])
+    if tail:
+        labels.update({j: 'Tail' for j in tail})
+        labels[tail[-1]] = 'Tail End'
+
+    if family == 'centaur':
+        # In a hybrid the front of the horse lies underneath the human head.
+        # The remaining central connectors are spine, irrespective of their forward position.
+        for joint in list(labels):
+            parent = hierarchy[joint]
+            while parent is not None and parent not in labels:
+                labels[parent] = 'Spine'
+                parent = hierarchy[parent]
+        return family, right, left, forward, {name: labels.get(j, 'Bone') for j, name in names.items()}
 
     # Label the limb-free central branches only where a head or tail is apparent
     # from the already validated axis. The facing direction never depends on them.
@@ -122,9 +186,6 @@ def creature_plan(document, names, hierarchy, heads, root, surface_points):
         points = np.array(list(heads.values()))
         projected = {j: float((heads[j] - heads[root]) @ forward) for j in central}
         span = float(np.ptp(points @ forward))
-        children = defaultdict(set)
-        for j, parent in hierarchy.items():
-            children[parent].add(j)
         for j in central:
             midpoint = projected[j]
             if midpoint < -.16 * span:

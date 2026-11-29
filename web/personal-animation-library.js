@@ -1,5 +1,5 @@
 import {icon} from './card-menu.js?v=2.6.1';
-import {createPersonalMotionPreviews} from './personal-animation-previews.js?v=creature-presets';
+import {createPersonalMotionPreviews} from './personal-animation-previews.js?v=creature-centaur';
 
 const familyOf = motion => motion.family || 'humanoid';
 const engineNames = {kimodo:'Kimodo',unimate:'UniMate'};
@@ -97,7 +97,7 @@ export function createPersonalAnimationLibrary({api,getJob,canAdd,applyMotion,on
   $('personalMotionFixedDuration').hidden=!bound;
   $('personalMotionPromptHelp').textContent=bound?'Describe one clear action that fits the selected model.':'Use English. Describe one clear full-body action and how it ends.';
   $('personalMotionPrompt').placeholder=track==='humanoid'?'A person walks forward, slows down and comes to a relaxed stop.'
-   :currentOptions(eligibleSource())?.family==='bird'?'Flap twice, then hold the wings steady.':'Take two slow steps, then stop.';
+   :['bird','dragon'].includes(currentOptions(eligibleSource())?.family)?'Flap twice, then hold the wings steady.':'Take two slow steps, then stop.';
   updateSubmit();
  }
  function updateComposer(){

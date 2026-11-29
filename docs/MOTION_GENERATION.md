@@ -8,6 +8,10 @@ Use **Delete animation** on a personal motion card to remove it from the library
 
 Both engines run locally. Windows Setup offers Kimodo CPU and experimental UniMate CUDA as separate options in both Desktop and Server, including Workshop-only installations. UniMate uses the native 60-pose checkpoint at 30 fps. Its public weights use CC BY-NC 4.0. Existing saved motions remain available when either generator is disabled. [UniMate and its licences](https://github.com/Friedrich-M/UniMate#-license)
 
+For a dragon with four legs and two wings, open **Creatures** after rigging. **Dragon flap and glide** previews three wingbeats and a glide on the selected model. To compare a generated take, open **My animations**, choose UniMate and describe the flight in the prompt. You can play each saved clip separately under **Added**. The preset defaults to five seconds and UniMate samples two seconds.
+
+For a centaur, use the **Creatures** workspace after rigging. Studio maps its human upper body and its four equine legs separately for UniMate. Start with **Centaur walk** for planted hooves. On the Santor test, the preset placed all four hooves in sequence. The English-prompt UniMate take with seed 7 moved backward by 5 cm and lowered its hind hooves through the floor by up to 10 cm. Use the floor grid to review generated takes before applying them.
+
 ## Optional UniMate installation on Windows
 
 1. Initialize a WSL2 Linux x64 distribution, such as Ubuntu 22.04. UniMate needs one NVIDIA GPU visible to Windows and WSL2 with compute capability 8.6 or 8.9, at least 6,000 MiB VRAM and Windows driver 551.61 or later.
@@ -15,6 +19,8 @@ Both engines run locally. Windows Setup offers Kimodo CPU and experimental UniMa
 3. Start or restart Studio. Select a compatible rig, open **My animations** and use **UniMate** to generate a clip for that skeleton.
 
 To add it later, use **Install UniMate motion generation** in the Start menu. Use **Repair or resume components** after an interruption. Verified files under `models/unimate/` can be reused. The Setup executable contains the installer scripts and manifest.
+
+When running a second Studio checkout on the same PC, set `TRELLIS_UNIMATE_HOME` for that process to the absolute path of the Studio installation that already contains UniMate. The checkout uses the installed component and verifies the pinned model files before generation.
 
 ## Optional automatic installation on Windows
 

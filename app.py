@@ -791,10 +791,8 @@ def creature_motion_options(identifier: str):
             'creation_reason': '' if blender_ready else 'Configure Blender to save new animations.'}
 
 
-@app.post('/api/jobs/{identifier}/creature-motions', status_code=202)
-async def add_creature_motion(identifier: str, request: Request):
+async def creature_motion_request(request):
     from creature_motion_edit import validate_creature_motion_recipe
-    from creature_rig import GLB_CREATURE_MOTIONS
 
     try:
         payload = await rig_json(request, 16 * 1024)
@@ -803,9 +801,39 @@ async def add_creature_motion(identifier: str, request: Request):
         expected = payload.pop('revision', None)
         if not isinstance(expected, str) or not re.fullmatch(r'[0-9]{1,24}', expected):
             raise ValueError('Refresh the motion options before creating a clip.')
-        options = validate_creature_motion_recipe(payload)
+        return expected, validate_creature_motion_recipe(payload)
     except (ValueError, TypeError) as error:
         raise HTTPException(400, str(error) or 'Invalid creature motion settings.') from error
+
+
+CREATURE_PREVIEW_LOCK = asyncio.Lock()
+
+
+@app.post('/api/jobs/{identifier}/creature-motions/preview')
+async def preview_creature_motion(identifier: str, request: Request):
+    from creature_motion_edit import preview_creature_clip
+
+    expected, options = await creature_motion_request(request)
+    async with CREATURE_PREVIEW_LOCK:
+        _, _, model = creature_motion_target(identifier)
+        try:
+            if str(model.stat().st_mtime_ns) != expected:
+                raise HTTPException(409, 'The model changed. Refresh its motion options.')
+            preview = await asyncio.to_thread(preview_creature_clip, model, options, expected)
+            if str(model.stat().st_mtime_ns) != expected:
+                raise HTTPException(409, 'The model changed during preview. Try it again.')
+        except OSError as error:
+            raise HTTPException(409, 'The model is no longer available for preview.') from error
+        except (ValueError, KeyError, IndexError, TypeError) as error:
+            raise HTTPException(422, str(error) or 'This rig does not support the motion.') from error
+    return JSONResponse(preview, headers={'Cache-Control': 'no-store'})
+
+
+@app.post('/api/jobs/{identifier}/creature-motions', status_code=202)
+async def add_creature_motion(identifier: str, request: Request):
+    from creature_rig import GLB_CREATURE_MOTIONS
+
+    expected, options = await creature_motion_request(request)
     async with LOCK:
         if not WORKSPACE_CONFIG:
             require_idle()

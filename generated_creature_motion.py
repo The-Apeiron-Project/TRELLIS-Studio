@@ -19,7 +19,7 @@ from glb_data import read as read_glb
 from studio_workspace import ID, read, write
 
 
-BOUND_FAMILIES = frozenset({'humanoid', 'bird', 'quadruped', 'creature', 'serpentine', 'winged',
+BOUND_FAMILIES = frozenset({'humanoid', 'bird', 'quadruped', 'dragon', 'centaur', 'creature', 'serpentine', 'winged',
                             'aquatic', 'mechanical', 'object'})
 MAX_SOURCE_BYTES = 512 * 1024**2
 
@@ -108,7 +108,7 @@ def _bound_family(document, payload, family):
         raise ValueError('The generated motion uses an unsupported rig family.')
     if family == 'humanoid':
         resolve_target_mapping(document, payload)
-    if family in ('bird', 'quadruped'):
+    if family in ('bird', 'quadruped', 'dragon', 'centaur'):
         detected = detect_creature_glb(document)
         if detected['family'] != family or detected['status'] != 'detected':
             raise ValueError('The generated asset does not match the selected rig family.')

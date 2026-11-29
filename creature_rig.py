@@ -8,8 +8,12 @@ from unicodedata import category
 MAX_CREATURE_BONES = 512
 MAX_CREATURE_EDIT_BYTES = 1024 * 1024
 PLANTED_QUADRUPED_MOTIONS = ('quadruped_walk', 'quadruped_trot')
-GLB_CREATURE_MOTIONS = (*PLANTED_QUADRUPED_MOTIONS, 'bird_flight')
-CREATURE_MOTIONS = ('none', 'test', 'quadruped', *GLB_CREATURE_MOTIONS, 'serpentine', 'winged')
+BODY_PRESET_FAMILY = {'serpent_straight': 'serpentine', 'serpent_slither': 'serpentine',
+                      'jellyfish_pulse': 'jellyfish', 'jellyfish_turn': 'jellyfish',
+                      'fish_swim': 'fish', 'hexapod_walk': 'hexapod'}
+GLB_CREATURE_MOTIONS = (*PLANTED_QUADRUPED_MOTIONS, 'bird_flight', 'dragon_flap_glide', 'centaur_walk',
+                        'quadruped_alert', 'quadruped_walk_stop', 'bird_glide', 'bird_flap_glide', *BODY_PRESET_FAMILY)
+CREATURE_MOTIONS = ('none', 'test', 'quadruped', *PLANTED_QUADRUPED_MOTIONS, 'bird_flight', 'dragon_flap_glide', 'centaur_walk', 'serpentine', 'winged')
 REVISION = re.compile(r'[a-f0-9]{64}')
 
 
