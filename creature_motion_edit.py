@@ -15,7 +15,7 @@ from creature_rig import BODY_PRESET_FAMILY
 from creature_rig_detection import detect_creature_glb
 from generated_motion import _write_atomic, append_access, gltf_rig, verify_preservation
 from glb_data import accessor, read
-from quadruped_walk import plan_walk, rest_surface, solve_alert, solve_trot, solve_walk, solve_walk_stop
+from quadruped_walk import plan_walk, rest_surface, solve_alert, solve_centaur_walk, solve_trot, solve_walk, solve_walk_stop
 from snake_motion import snake_plan, solve_snake
 from jellyfish_motion import jellyfish_plan, solve_jellyfish
 from fish_motion import fish_plan, solve_fish
@@ -31,6 +31,7 @@ MOTIONS = {
     'quadruped_trot': ('Quadruped trot', 'A forward trot on flat ground with alternating diagonal pairs and checked paw contacts.'),
     'quadruped_alert': ('Quadruped alert', 'Raise and turn the head while four paws stay planted.'),
     'quadruped_walk_stop': ('Quadruped walk and stop', 'Walk forward, settle all four paws and hold the final stance.'),
+    'centaur_walk': ('Centaur walk', 'Walk on four planted hooves with a gentle swing through the shoulders and arms.'),
     'quadruped': ('Creature quadruped stride', 'A geometric four-leg stride preview without foot-contact locking.'),
     'serpentine': ('Creature serpentine wave', 'A length-weighted wave along one continuous articulated chain.'),
     'serpent_straight': ('Serpent straight crawl', 'Crawl forward with a subtle ripple along the body.'),
@@ -49,7 +50,7 @@ MOTIONS = {
 DEFAULTS = dict(motion='test', duration_s=4., amplitude=1., cycles=2, phase_lag=.45, travel_m=0.)
 LIMITS = dict(duration_s=[2., 12.], amplitude=[.1, 2.], cycles=[1, 4],
               phase_lag=[0., 1.2], travel_m=[0., .35])
-GAIT_SOLVERS = {'quadruped_walk': solve_walk, 'quadruped_trot': solve_trot,
+GAIT_SOLVERS = {'centaur_walk': solve_centaur_walk, 'quadruped_walk': solve_walk, 'quadruped_trot': solve_trot,
                 'quadruped_alert': solve_alert, 'quadruped_walk_stop': solve_walk_stop}
 BIRD_MOTIONS = frozenset({'bird_flight', 'bird_glide', 'bird_flap_glide'})
 FLIGHT_MOTIONS = BIRD_MOTIONS | {'dragon_flap_glide'}
@@ -771,9 +772,9 @@ def _solve(rig, data, binary, options):
     if family:
         tracks = _body_tracks(family, rig, _body_plan(family, rig, data, binary), times, options)
         return (times, *tracks)
-    gait_solver = GAIT_SOLVERS.get(options['motion'])
-    if gait_solver:
+    if options['motion'] in GAIT_SOLVERS:
         walk = _planned_walk(rig, data, binary, _detect_rig(rig, data, binary))
+        gait_solver = _compatible_gait(options['motion'], walk)
         continuous = partial(_continuous, loop=options['motion'] not in ONE_SHOT_MOTIONS)
         rotations, translations, details = gait_solver(rig, walk, times, options, continuous)
         return times, rotations, translations, scales, details
@@ -840,6 +841,12 @@ def _inspect(path):
     return data, binary, rig
 
 
+def _compatible_gait(motion, walk):
+    if (motion == 'centaur_walk') != bool(walk.upper_body):
+        raise ValueError('Choose the walk for the detected skeleton family.')
+    return GAIT_SOLVERS[motion]
+
+
 def _planned_walk(rig, data, binary, detection):
     walk = plan_walk(rig, data, binary, detection)
     animated = {rig.root, *(joint for leg in walk.legs for joint in (leg.hip, leg.hinge, leg.paw))}
@@ -899,7 +906,7 @@ def creature_motion_capabilities(source):
                 defaults = _motion_defaults(motion)
                 times = np.linspace(0., defaults['duration_s'], round(defaults['duration_s'] * FPS) + 1, dtype='<f4')
                 continuous = partial(_continuous, loop=motion not in ONE_SHOT_MOTIONS)
-                rotations, translations, _ = GAIT_SOLVERS[motion](rig, plan, times, defaults, continuous)
+                rotations, translations, _ = _compatible_gait(motion, plan)(rig, plan, times, defaults, continuous)
                 animated = rotations.keys() | translations.keys()
             elif motion in FLIGHT_MOTIONS:
                 defaults = _motion_defaults(motion)
@@ -1010,6 +1017,8 @@ def write_creature_clip(source, destination, recipe):
         motion_metadata.update(loop=motion not in ONE_SHOT_MOTIONS, root_node=rig.root)
     if locomotion:
         motion_metadata.update(root_motion=root_motion, travel_m=details['travel_m'], stride_m=details['stride_m'])
+    if motion == 'centaur_walk':
+        motion_metadata.update(version=7, family='centaur', loop=True, root_node=rig.root, gait='walk')
     if motion == 'quadruped_walk_stop':
         motion_metadata['stop_hold_s'] = details['stop_hold_s']
     if trot:
@@ -1036,6 +1045,8 @@ def write_creature_clip(source, destination, recipe):
                    if planted else 'Procedural preview: review deformation. Existing topology, weights and joint count are unchanged; no contact or collision correction.')
     if motion == 'hexapod_walk':
         limitations = 'Foot contacts are fitted on level ground. Check clearance on uneven terrain.'
+    if motion == 'centaur_walk':
+        limitations = 'Hoof contacts are fitted on level ground. Check the stance against the floor grid.'
     return dict(clip=name, duration_s=options['duration_s'], effective_motion=motion,
         animated_bones=len(animated), fps=FPS, frames=len(times), recipe=saved_recipe,
         root_motion=root_motion, loop=motion not in ONE_SHOT_MOTIONS,

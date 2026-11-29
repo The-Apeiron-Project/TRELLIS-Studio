@@ -1,5 +1,5 @@
 import {icon} from './card-menu.js?v=2.6.1';
-import {createPersonalMotionPreviews} from './personal-animation-previews.js?v=creature-dragon';
+import {createPersonalMotionPreviews} from './personal-animation-previews.js?v=creature-centaur';
 
 export function createCreaturePresetGallery({api, usePreset, openSettings}) {
   const $ = id => document.getElementById(id);

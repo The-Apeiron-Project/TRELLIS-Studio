@@ -23,6 +23,7 @@ class CreaturePresetCatalogue(unittest.TestCase):
             'bird_glide': ('bird', 'Bird glide', 4., 'bone_0'),
             'bird_flap_glide': ('bird', 'Bird flap and glide', 5., 'bone_0'),
             'dragon_flap_glide': ('dragon', 'Dragon flap and glide', 5., 'Pelvis'),
+            'centaur_walk': ('centaur', 'Centaur walk', 4., 'Pelvis'),
             'swim': ('jellyfish', 'Creature swim', 4., 'Bell'),
             'jellyfish_pulse': ('jellyfish', 'Jellyfish slow pulse', 6., 'Bell'),
             'jellyfish_turn': ('jellyfish', 'Jellyfish turning swim', 5., 'Bell'),

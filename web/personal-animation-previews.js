@@ -21,7 +21,7 @@ export function createPersonalMotionPreviews({landscape=false}={}){
  const v=new THREE.Vector3();
  function landscapeEye(box,center,family){
   const direction={quadruped:[1,.32,.73],serpentine:[1.25,1,.72],jellyfish:[.32,.2,1],
-   fish:[.24,.19,1],hexapod:[.5,.7,1],dragon:[.9,.38,1]}[family]||[.6,.24,1];
+   fish:[.24,.19,1],hexapod:[.5,.7,1],dragon:[.9,.38,1],centaur:[1,.21,.62]}[family]||[.6,.24,1];
   const eye=new THREE.Vector3(...direction).normalize();
   const right=new THREE.Vector3(0,1,0).cross(eye).normalize(),up=new THREE.Vector3().crossVectors(eye,right);
   const tan=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),padding=family==='bird'?1.32:1.2;

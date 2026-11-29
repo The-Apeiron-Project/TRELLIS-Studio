@@ -216,6 +216,11 @@ presets pitch the torso forward, stabilize the head and tuck the feet for flight
 These adjustments animate the existing joints. If the tail follows the feet,
 inspect the tail feathers' skin weights on a copy of the model.
 
+`centaur_walk` moves forward in a four-beat loop and swings the arms above four
+independent leg chains. The contact report includes stance drift and mid-swing
+clearance for each hoof, the footfall order and the fraction of each stride
+spent on the ground. The preset runs on CPU in both editions.
+
 `dragon_flap_glide` plays three synchronized wingbeats followed by a forward
 glide. It requires a recognized winged quadruped with four separate weighted
 legs and two articulated wings. The legs fold in flight, and an articulated

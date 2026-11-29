@@ -30,6 +30,7 @@ class Gait:
 
 
 WALK_GAIT = Gait('walk', STANCE, OFFSETS, .55, 1.1, .075, .15)
+CENTAUR_GAIT = Gait('walk', STANCE, OFFSETS, .68, 1.12, .09, .16, .012)
 TROT_GAIT = Gait('trot', .52, TROT_OFFSETS, .68, 1.17, .12, .21, .012)
 SUSPENDED_TROT_GAIT = Gait('trot', .43, TROT_OFFSETS, .68, 1.17, .12, .21, .012)
 
@@ -49,6 +50,7 @@ class Leg:
     sample_indices: np.ndarray
     sample_weights: np.ndarray
     rest_samples: np.ndarray
+    sole_joint: int
 
 
 @dataclass
@@ -59,6 +61,7 @@ class Walk:
     ground: float
     document: dict
     binary: bytes
+    upper_body: dict | None = None
 
 
 def _unit(vector):
@@ -137,15 +140,19 @@ def _samples(rig, data, binary, legs, inverse_bind):
 
 def plan_walk(rig, data, binary, detection):
     """Require four distinct, surface-supported paws before offering a planted walk."""
-    if detection['family'] != 'quadruped' or detection['status'] != 'detected':
+    if detection['family'] not in ('quadruped', 'centaur') or detection['status'] != 'detected':
         raise ValueError(detection.get('reason') or 'The rig has no confidently oriented quadruped anatomy.')
     chains = detection['legs']
     if set(chains) != OFFSETS.keys() or any(len(chain) < 3 for chain in chains.values()):
         raise ValueError('A planted walk needs separate upper leg, hinge, and paw joints on all four legs.')
-    return plan_grounded_legs(rig, data, binary, chains, detection['forward'])
+    centaur = detection['family'] == 'centaur'
+    walk = plan_grounded_legs(rig, data, binary, chains, detection['forward'], rigid_hooves=centaur)
+    if centaur:
+        walk.upper_body = detection
+    return walk
 
 
-def plan_grounded_legs(rig, data, binary, chains, forward):
+def plan_grounded_legs(rig, data, binary, chains, forward, *, rigid_hooves=False):
     """Fit independent leg hinges and weighted plantar contacts after family detection."""
     if sum(map(len, chains.values())) != len({joint for chain in chains.values() for joint in chain}):
         raise ValueError('The leg chains must be separate.')
@@ -162,7 +169,18 @@ def plan_grounded_legs(rig, data, binary, chains, forward):
     for role, chain in chains.items():
         if not groups[role]:
             raise ValueError(f'The {role.replace("_", " ")} foot has no usable weighted sole surface.')
+        point, ids, weights, rest = (np.concatenate(rows) for rows in zip(*groups[role]))
         hip, paw = chain[0], chain[-1]
+        sole_joint = paw
+        if rigid_hooves and len(chain) >= 4:
+            # Fit the common pivot when the hoof shell is skinned to both the hoof and its parent.
+            # Otherwise those two rotations can deform a planted hoof even while its centre is locked.
+            height = np.linalg.norm(rig.heads[hip] - rig.heads[paw])
+            low = rest[:, 1] <= rest[:, 1].min() + .018 * height
+            parent_weight = np.sum(weights[low] * (ids[low] == rig.joints.index(chain[-2])), axis=1)
+            if parent_weight.max() > .02 and np.linalg.norm(rig.heads[chain[-2]] - rig.heads[paw]) < .49 * height:
+                chain = chain[:-1]
+                paw = chain[-1]
         axis = rig.heads[paw] - rig.heads[hip]
         direction = _unit(axis)
         # Prefer the existing bend over a midpoint when a hind leg has a hock.
@@ -184,7 +202,6 @@ def plan_grounded_legs(rig, data, binary, chains, forward):
             pole = anatomical - direction * (anatomical @ direction)
         pole = _unit(pole)
         plane = _unit(np.cross(direction, pole))
-        point, ids, weights, rest = (np.concatenate(rows) for rows in zip(*groups[role]))
         order = np.argsort(rest[:, 1], kind='stable')
         selected = order[rest[order, 1] <= rest[order[0], 1] + .018 * span]
         if len(selected) > SOLE_SAMPLES:
@@ -192,7 +209,7 @@ def plan_grounded_legs(rig, data, binary, chains, forward):
         if len(np.unique(rest[selected].round(7), axis=0)) < 3:
             raise ValueError(f'The {role.replace("_", " ")} foot needs a wider weighted contact patch.')
         legs.append(Leg(role, hip, hinge, paw, upper, lower, plane, pole, span,
-                        point[selected], ids[selected], weights[selected], rest[selected]))
+                        point[selected], ids[selected], weights[selected], rest[selected], sole_joint))
     heights = [float(leg.rest_samples[:, 1].min()) for leg in legs]
     if max(heights) - min(heights) > .09 * min(leg.span for leg in legs):
         raise ValueError('The supporting feet are too far from a common flat ground plane.')
@@ -222,7 +239,7 @@ def _segment_frame(vector, side):
     return np.stack([along, np.cross(normal, along), normal], axis=-1)
 
 
-def _leg_rotations(rig, leg, root_offsets, target):
+def _leg_rotations(rig, leg, root_offsets, target, foot_turn=None):
     hip = rig.heads[leg.hip] + root_offsets
     direction = _unit(target - hip)
     distance = np.linalg.norm(target - hip, axis=1)
@@ -240,10 +257,13 @@ def _leg_rotations(rig, leg, root_offsets, target):
     hip_parent_frame = rig.rest[hip_parent] if hip_parent is not None else np.eye(3)
     hinge_parent = upper_rotation @ rig.rest[rig.parents[leg.hinge]]
     paw_parent = lower_rotation @ rig.rest[rig.parents[leg.paw]]
+    foot_orientation = rig.rest[leg.paw]
+    if foot_turn is not None:
+        foot_orientation = foot_turn @ foot_orientation
     return {
         leg.hip: hip_parent_frame.T @ upper_rotation @ rig.rest[leg.hip],
         leg.hinge: hinge_parent.transpose(0, 2, 1) @ lower_rotation @ rig.rest[leg.hinge],
-        leg.paw: paw_parent.transpose(0, 2, 1) @ rig.rest[leg.paw],
+        leg.paw: paw_parent.transpose(0, 2, 1) @ foot_orientation,
     }
 
 
@@ -266,26 +286,43 @@ def _skin_paws(walk, palette):
                                 leg.sample_points, leg.sample_weights) for leg in walk.legs}
 
 
-def _trial(rig, walk, cycles, stride, lift, lowering, gait):
+def _trial(rig, walk, cycles, stride, lift, lowering, gait, upper_rotations=None):
     root_offsets = stride * cycles[:, None] * walk.forward - lowering * UP
+    if walk.upper_body:
+        # A splayed rest pose can place the hips in front of every supporting pivot.
+        # Bring the body towards the middle of its support before reducing the step length.
+        offsets = [(rig.heads[leg.paw] - rig.heads[leg.hip]) @ walk.forward for leg in walk.legs]
+        limit = .18 * min(leg.span for leg in walk.legs)
+        root_offsets += np.clip(np.mean(offsets), -limit, limit) * walk.forward
     if gait.bounce:
         # Rise around the exchange of the diagonals. The period is half a stride.
         exchange_midpoint = (gait.stance + .5) * .5
         bob = (1. + np.cos(2. * math.tau * (cycles - exchange_midpoint))) * .5
         root_offsets[:, 1] += min(leg.span for leg in walk.legs) * gait.bounce * bob
     targets, _ = _targets(walk, cycles, stride, lift, gait)
-    return _solve_targets(rig, walk, root_offsets, targets)
+    foot_turns = {}
+    if walk.upper_body:
+        # A hoof releases toe-down and reaches toe-up. Both transitions ease to the flat stance orientation.
+        axis = np.cross(UP, walk.forward)
+        for leg in walk.legs:
+            phase = (cycles + gait.offsets[leg.role]) % 1.
+            swing = np.clip((phase - gait.stance) / (1. - gait.stance), 0., 1.)
+            toe_angle = math.radians(17.) * min(1., lift / (gait.lift * leg.span))
+            pitch = toe_angle * np.sin(np.pi * swing)**2 * np.sin(math.tau * swing)
+            foot_turns[leg.role] = Rotation.from_rotvec(pitch[:, None] * axis).as_matrix()
+    return _solve_targets(rig, walk, root_offsets, targets, upper_rotations, foot_turns)
 
 
-def _solve_targets(rig, walk, root_offsets, targets, additional_rotations=None):
+def _solve_targets(rig, walk, root_offsets, targets, additional_rotations=None, foot_turns=None):
     parent = rig.parents.get(rig.root)
     linear = rig.world[parent][:3, :3] if parent is not None else np.eye(3)
     root = rig.local[rig.root][:3, 3] + root_offsets @ np.linalg.inv(linear).T
+    foot_turns = foot_turns or {}
     ankles = {leg.role: targets[leg.role] - (leg.rest_samples.mean(axis=0) - rig.heads[leg.paw]) for leg in walk.legs}
     for iteration in range(5):
         rotations = dict(additional_rotations or {})
         for leg in walk.legs:
-            rotations.update(_leg_rotations(rig, leg, root_offsets, ankles[leg.role]))
+            rotations.update(_leg_rotations(rig, leg, root_offsets, ankles[leg.role], foot_turns.get(leg.role)))
         skin = _skin_paws(walk, _palette(rig, walk, rotations, root))
         corrections = {role: targets[role] - posed.mean(axis=1) for role, posed in skin.items()}
         if all(np.max(np.linalg.norm(delta, axis=1)) < .001 * min(leg.span for leg in walk.legs)
@@ -359,7 +396,7 @@ def _measure(rig, walk, cycles, times, rotations, root, stride, lift, gait, *, s
                         else schedule(check_cycle))
     palette = _palette(rig, walk, check_rotations, check_root)
     skin = _skin_paws(walk, palette)
-    limit = min(leg.span for leg in walk.legs) * .012
+    limit = min(leg.span for leg in walk.legs) * (.004 if walk.upper_body else .012)
     result = {}
     for leg in walk.legs:
         role = leg.role
@@ -374,9 +411,18 @@ def _measure(rig, walk, cycles, times, rotations, root, stride, lift, gait, *, s
         penetration = float(max(0., walk.ground - posed[:, :, 1].min()))
         if max(horizontal, vertical, slip, penetration) > limit:
             raise ValueError('The skinned feet could not hold stable contact on this rig.')
-        result[role] = dict(hip=leg.hip, hinge=leg.hinge, paw=leg.paw, sole_samples=len(leg.sample_points),
+        result[role] = dict(hip=leg.hip, hinge=leg.hinge, paw=leg.sole_joint, sole_samples=len(leg.sample_points),
                             stance_samples=int(held.sum()), max_horizontal_error_m=horizontal,
                             max_ground_error_m=vertical, max_patch_slip_m=slip, max_penetration_m=penetration)
+        if walk.upper_body:
+            result[role]['contact_pivot'] = leg.paw
+            hoof_heights = posed[:, :, 1].min(axis=1) - walk.ground
+            # Some clips begin halfway through a swing. Measure the height at each complete swing apex.
+            phase = (check_cycle + gait.offsets[role]) % 1.
+            apex = (phase >= gait.stance + .40 * (1. - gait.stance)) & (phase <= gait.stance + .60 * (1. - gait.stance))
+            if not apex.any() or hoof_heights[apex].min() < .55 * lift:
+                raise ValueError('A swinging hoof does not clear the floor.')
+            result[role].update(min_mid_swing_clearance_m=float(hoof_heights[apex].min()))
     clearance, minimum = _mesh_clearance(walk, palette, limit)
     if hold_from is not None:
         hold = check_times >= hold_from
@@ -392,12 +438,15 @@ def _measure(rig, walk, cycles, times, rotations, root, stride, lift, gait, *, s
                          hold_root_drift_m=root_drift, hold_paw_drift_m=paw_drift, hold_feet=4)
     if gait.name == 'trot':
         clearance.update(_trot_report(walk, gait, check_times, stances, minimum, result))
+    if walk.upper_body:
+        clearance.update(stance_fraction=gait.stance,
+                         footfall_order=sorted(gait.offsets, key=lambda role: -gait.offsets[role] % 1.))
     return dict(mode='planted', ground_y_m=walk.ground, check='skinned mesh at keys and half-frames',
                 tolerance_m=limit, active_feet_min=int(np.stack(list(stances.values())).sum(axis=0).min()),
                 paws=result, **clearance)
 
 
-def solve_planted_gait(rig, walk, times, options, continuous, gait_options):
+def solve_planted_gait(rig, walk, times, options, continuous, gait_options, upper_rotations=None):
     cycles = np.linspace(0., float(options['cycles']), len(times))
     span = min(leg.span for leg in walk.legs)
     last_error = None
@@ -409,7 +458,7 @@ def solve_planted_gait(rig, walk, times, options, continuous, gait_options):
             for lowering in (.04, .065, .09, .125):
                 lower_m = lowering * span
                 try:
-                    local_rotations, root = _trial(rig, walk, cycles, stride, lift, lower_m, gait)
+                    local_rotations, root = _trial(rig, walk, cycles, stride, lift, lower_m, gait, upper_rotations)
                     rotations = {index: continuous(Rotation.from_matrix(values).as_quat())
                                  for index, values in local_rotations.items()}
                     root = root.astype('<f4')
@@ -493,6 +542,40 @@ def _joint_turn(rig, index, axis, angles):
     parent = rig.parents.get(index)
     parent_basis = rig.rest[parent] if parent is not None else np.eye(3)
     return parent_basis.T @ Rotation.from_rotvec(angles[:, None] * axis).as_matrix() @ rig.rest[index]
+
+
+def solve_centaur_walk(rig, walk, times, options, continuous):
+    anatomy = walk.upper_body
+    if not anatomy or set(anatomy.get('arms', {})) != {'left', 'right'}:
+        raise ValueError('The centaur walk needs four legs, an upright torso and two arms.')
+    legs = {joint for leg in walk.legs for joint in (leg.hip, *_ancestors(rig, leg.hip))}
+    torso = next((node for node in anatomy.get('torso', ()) if node not in legs), None)
+    if torso is None:
+        raise ValueError('The upright torso must move independently of the four supporting legs.')
+    cycle = math.tau * times.astype(float) * options['cycles'] / float(times[-1])
+    strength = math.tanh(options['amplitude']) / math.tanh(1.)
+    side_axis = np.cross(UP, walk.forward)
+    rotations = {torso: _joint_turn(rig, torso, UP, np.deg2rad(3.2 * strength) * np.sin(cycle))}
+    for side, arm in anatomy['arms'].items():
+        if len(arm) < 2 or arm[0] in legs:
+            raise ValueError('Both centaur arms need separate, movable shoulder joints.')
+        shoulder = arm[0]
+        direction = _unit(rig.heads[arm[-1]] - rig.heads[shoulder])
+        relax_axis = np.cross(direction, -UP)
+        swing = np.deg2rad(13. * strength) * np.cos(cycle) * (1. if side == 'left' else -1.)
+        rotation = Rotation.from_rotvec(swing[:, None] * side_axis)
+        # Bring extended arms closer to a relaxed walking pose, respecting the source's rest angle.
+        if np.linalg.norm(relax_axis) > 1e-6:
+            angle = math.acos(float(np.clip(direction @ -UP, -1., 1.)))
+            relax = min(math.radians(50.), max(0., angle - math.radians(19.)))
+            rotation = rotation * Rotation.from_rotvec(_unit(relax_axis) * relax)
+        parent_basis = rig.rest[rig.parents[shoulder]]
+        rotations[shoulder] = parent_basis.T @ rotation.as_matrix() @ rig.rest[shoulder]
+        if len(arm) >= 3:
+            elbow = arm[1]
+            bend = -np.deg2rad(9.) - .28 * swing
+            rotations[elbow] = _joint_turn(rig, elbow, side_axis, bend)
+    return solve_planted_gait(rig, walk, times, options, continuous, (CENTAUR_GAIT,), rotations)
 
 
 def solve_alert(rig, walk, times, options, continuous):

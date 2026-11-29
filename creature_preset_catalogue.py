@@ -20,6 +20,7 @@ PRESETS = (
     ('bird_glide', 'bird', 'Bird', 'Bird glide'),
     ('bird_flap_glide', 'bird', 'Bird', 'Bird flap and glide'),
     ('dragon_flap_glide', 'dragon', 'Dragon', 'Dragon flap and glide'),
+    ('centaur_walk', 'centaur', 'Centaur', 'Centaur walk'),
     ('swim', 'jellyfish', 'Jellyfish', 'Jellyfish swim'),
     ('jellyfish_pulse', 'jellyfish', 'Jellyfish', 'Jellyfish slow pulse'),
     ('jellyfish_turn', 'jellyfish', 'Jellyfish', 'Jellyfish turning swim'),

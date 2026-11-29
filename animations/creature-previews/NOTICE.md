@@ -17,3 +17,7 @@ The preview scales the model to metres and uses an untextured material. It retai
 ## Dragon
 
 `dragon.glb` contains Coppercrest, an original four-legged dragon made for TRELLIS Studio. The animated card uses the same three-wingbeat flight preset as the on-model preview.
+
+## Centaur
+
+`centaur.glb` contains Trailkeeper, an original chestnut centaur with a hand-built rig and vertex colours. The card plays Studio's four-beat walk on its own skin.

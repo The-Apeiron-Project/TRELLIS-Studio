@@ -454,6 +454,57 @@ def check_dragon_flight(root):
         assert not np.any(down[-60:])
 
 
+def check_centaur_walk(root):
+    source = ROOT/'animations/creature-previews/centaur.glb'
+    target = root/'centaur-walk.glb'
+    options = validate_creature_motion_recipe({'motion': 'centaur_walk'})
+    capabilities = creature_motion_capabilities(source)
+    anatomy = capabilities['creature_family']
+    available = {item['id'] for item in capabilities['motions'] if item['available']}
+    assert anatomy['family'] == 'centaur' and 'centaur_walk' in available and 'quadruped_walk' not in available
+    report = write_creature_clip(source, target, options)
+    assert report['preservation']['asset_descriptors_identical'] and report['loop'] and report['travel_m'] > .4
+    contacts = report['contact_report']
+    assert contacts['active_feet_min'] >= 2 and len(contacts['paws']) == 4
+    assert max(paw['max_patch_slip_m'] for paw in contacts['paws'].values()) < .002
+    assert min(paw['min_mid_swing_clearance_m'] for paw in contacts['paws'].values()) > .04
+    assert contacts['footfall_order'] == ['hind_left', 'front_left', 'hind_right', 'front_right']
+    preview = preview_creature_clip(source, options, 'test')
+    _, _, tracks = clip_tracks(target)
+    for track in preview['tracks']:
+        np.testing.assert_array_equal(tracks[track['node'], track['path']].ravel(), track['values'])
+    for arm in anatomy['arms'].values():
+        rotations = Rotation.from_quat(tracks[arm[0], 'rotation'])
+        assert np.max((rotations[0].inv() * rotations).magnitude()) > .3
+    assert any((joint, 'rotation') in tracks for joint in anatomy['torso'])
+
+    # Vary the hoof/parent weight across one sole as a skin-weighting model can do.
+    # Checking the centre alone would miss the twisting of this hoof during stance.
+    data, binary = read(source)
+    attrs = data['meshes'][0]['primitives'][0]['attributes']
+    binary = bytearray(binary)
+    joints = accessor(data, binary, attrs['JOINTS_0']).copy()
+    weights = accessor(data, binary, attrs['WEIGHTS_0']).copy()
+    parent, hoof = anatomy['legs']['hind_left'][-2:]
+    palette = data['skins'][0]['joints']
+    selected = np.flatnonzero((joints[:, 0] == palette.index(hoof)) & (weights[:, 0] == 1))
+    assert len(selected) > 20
+    parent_weights = np.linspace(0, .24, len(selected))
+    joints[selected, 1] = palette.index(parent)
+    weights[selected, 1] = parent_weights
+    weights[selected, 0] = 1. - parent_weights
+    for key, values in [('JOINTS_0', joints), ('WEIGHTS_0', weights)]:
+        item = data['accessors'][attrs[key]]
+        view = data['bufferViews'][item['bufferView']]
+        offset = view.get('byteOffset', 0) + item.get('byteOffset', 0)
+        binary[offset:offset + values.nbytes] = values.tobytes()
+    blended = root/'centaur-blended.glb'
+    write_glb(blended, data, binary)
+    report = write_creature_clip(blended, root/'blended-walk.glb', options)
+    hind = report['contact_report']['paws']['hind_left']
+    assert hind['contact_pivot'] == parent and hind['paw'] == hoof and hind['max_patch_slip_m'] < .001
+
+
 def main():
     check_hanging_wing_spread()
     for bad in ({'motion': []}, {'motion': 'none'}, {'amplitude': False}, {'amplitude': float('nan')},
@@ -469,6 +520,7 @@ def main():
         root = Path(temporary)
         check_perched_glide(root)
         check_dragon_flight(root)
+        check_centaur_walk(root)
         for motion, kind in [('test', 'serpentine'), ('quadruped', 'quadruped'), ('quadruped_walk', 'quadruped_walk'),
                              ('serpentine', 'serpentine'), ('winged', 'winged'),
                              ('bird_flight', 'bird_flight'), ('swim', 'swim')]:
@@ -548,7 +600,7 @@ def main():
         assert not creature_motion_capabilities(root/'nonuniform.glb')['available']
         reject(lambda: write_creature_clip(root/'nonuniform.glb', root/'invalid.glb', {'motion': 'swim'}))
         reject(lambda: write_creature_clip(root/'serpentine.glb', root/'wrong-topology.glb', {'motion': 'swim'}))
-    print('PASS: twelve procedural motions, preservation, planted paws, suspension, a stable stop, three flaps and glide, '
+    print('PASS: procedural motions, preservation, planted paws and hooves, suspension, a stable stop, three flaps and glide, '
           'bell contraction, looping poses and topology guards.')
 
 

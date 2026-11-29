@@ -1,5 +1,5 @@
 import {icon} from './card-menu.js?v=2.6.1';
-import {createPersonalMotionPreviews} from './personal-animation-previews.js?v=creature-dragon';
+import {createPersonalMotionPreviews} from './personal-animation-previews.js?v=creature-centaur';
 
 const familyOf = motion => motion.family || 'humanoid';
 const engineNames = {kimodo:'Kimodo',unimate:'UniMate'};

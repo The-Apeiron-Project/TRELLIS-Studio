@@ -1,4 +1,4 @@
-import {detectedCreatureFamily} from './creature-motions.js?v=creature-dragon';
+import {detectedCreatureFamily} from './creature-motions.js?v=creature-centaur';
 
 export function isCreatureRig(job) {
   return job?.settings?.rig_options?.mode === 'creature' || Boolean(job?.result?.creature_rig);
@@ -18,11 +18,13 @@ const firstMotions = [
     description: 'The trot travels forward with diagonal pairs of paws moving together.'},
   {id: 'bird_flight', label: 'Bird flight', family: 'bird',
     description: 'The bird flaps its wings in place with a slight rise and fall.'},
+  {id: 'centaur_walk', label: 'Centaur walk', family: 'centaur',
+    description: 'Follow a four-beat walk with planted hooves and a relaxed upper body.'},
   {id: 'dragon_flap_glide', label: 'Dragon flap and glide', family: 'dragon',
     description: 'The dragon tucks its four legs and beats its wings three times before gliding.'},
 ];
 const anatomyLabels = {bird: 'two wing chains and a usable heading', quadruped: 'four supporting leg chains',
-  dragon: 'four supporting leg chains and two wings'};
+  centaur: 'four supporting legs, an upright torso and two arms', dragon: 'four supporting leg chains and two wings'};
 const samePoint = (a, b) => Math.hypot(...a.map((value, axis) => value - b[axis])) < 1e-6;
 
 export function descendants(bones, name) {
