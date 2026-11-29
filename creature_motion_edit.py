@@ -474,7 +474,7 @@ def _leg_tuck_plan(rig, chain, forward, lateral, blocked):
     return joints, angles
 
 
-def _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure):
+def _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure, tuck_amount):
     legs = detection.get('legs') or {}
     if set(legs) != {'left', 'right'} or set(legs['left']) & set(legs['right']):
         return {}, {}
@@ -487,8 +487,26 @@ def _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure):
         chains[side] = joints
         for index, (joint, angle) in enumerate(zip(joints, angles)):
             flex = math.radians(1.5 if index == 0 else -.75 if index == 1 else 0.)
-            tracks[joint] = _rotation(rig, joint, lateral, angle + flex * pressure)
+            tracks[joint] = _rotation(rig, joint, lateral, tuck_amount * (angle + flex * pressure))
     return tracks, chains
+
+
+def _glide_wing_spread(rig, chain, outward):
+    """Fit the frontal angles of a hanging wing while preserving its rearward sweep."""
+    segments = np.diff([rig.heads[j] for j in chain], axis=0)
+    reach = segments @ outward
+    rise = segments @ UP
+    lengths = np.hypot(reach, rise)
+    if len(segments) < 2 or lengths.sum() < 1e-6 or rise.sum() > -.32 * lengths.sum():
+        return {}
+    # Only unfold an outward chain with a descending outer wing. Feathers on
+    # a folded-back branch cannot be placed from the frontal projection alone.
+    if np.any(reach < -.12 * lengths) or rise[-1] > -.42 * lengths[-1]:
+        return {}
+    station = (np.cumsum(lengths) - .5 * lengths) / lengths.sum()
+    target = np.deg2rad(np.interp(station, [0., .45, 1.], [8., 5., -4.]))
+    absolute = np.clip(target - np.arctan2(rise, reach), -np.pi/2, np.pi/2)
+    return dict(zip(chain[:-1], np.diff(absolute, prepend=0.)))
 
 
 def _bird_glide_tracks(rig, detection, times, options):
@@ -506,17 +524,24 @@ def _bird_glide_tracks(rig, detection, times, options):
     pressure = np.sin(np.pi * stroke)**2
 
     rotations = {}
-    for chain, along in zip(wings.values(), extensions):
+    spreads = [_glide_wing_spread(rig, chain, math.copysign(1., along) * lateral)
+               for chain, along in zip(wings.values(), extensions)]
+    for chain, along, spread in zip(wings.values(), extensions, spreads):
         direction = math.copysign(1., along)
-        for index, camber, degrees, lag, trim in zip(
-                chain, (4., -2.5, -1.), (32., 10., 6.), (0., .10, .18), (1.4, .4, .2)):
+        stroke_profile = ((4., 32., 0., 1.4), (-2.5, 10., .10, .4), (-1., 6., .18, .2))
+        for i, index in enumerate(chain):
+            if i >= len(stroke_profile) and index not in spread:
+                break
+            camber, degrees, lag, trim = stroke_profile[i] if i < len(stroke_profile) else (0., 0., 0., 0.)
             feather_phase = stroke - lag * np.sin(np.pi * stroke)
             lift = np.sin(np.pi * feather_phase)**2
             drift = trim * amplitude * np.sin(math.tau * glide - lag) if not flaps else 0.
             offset = camber - degrees * stroke_strength * lift + drift
-            rotations[index] = _rotation(rig, index, forward, direction * np.deg2rad(offset))
+            rotations[index] = _rotation(rig, index, forward, direction * (np.deg2rad(offset) + spread.get(index, 0.)))
 
-    leg_tracks, leg_chains = _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure)
+    # On a perched rest pose, a full tuck can drag the hindquarters with the feet.
+    tuck_amount = .45 if all(spreads) else 1.
+    leg_tracks, leg_chains = _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure, tuck_amount)
     rotations.update(leg_tracks)
     rotations[rig.root] = _rotation(rig, rig.root, lateral, np.deg2rad(-1.5 + 2.5 * amplitude * pressure))
     lift = span * (.24 + .045 * phase**2 * (3. - 2. * phase) + .014 * amplitude * pressure)

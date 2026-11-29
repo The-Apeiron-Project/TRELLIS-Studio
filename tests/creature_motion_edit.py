@@ -4,13 +4,14 @@ import copy
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from creature_motion_edit import (ONE_SHOT_MOTIONS, creature_motion_capabilities,
+from creature_motion_edit import (ONE_SHOT_MOTIONS, _glide_wing_spread, creature_motion_capabilities,
                                   preview_creature_clip, validate_creature_motion_recipe, write_creature_clip)
 from creature_rig import CREATURE_MOTIONS, GLB_CREATURE_MOTIONS
 from generated_motion import append_access, append_clip, gltf_rig, write_glb
@@ -356,7 +357,29 @@ def check_unweighted_glide_leg(root, source):
     assert not any(data['nodes'][index]['name'].startswith('leg_') for index, _ in tracks)
 
 
+def check_hanging_wing_spread():
+    up = np.array([0., 1., 0.])
+    forward = np.array([.8, 0., .6])
+    side = np.cross(up, forward)
+    chain = list(range(5))
+    # Two mirrored chains with drooping primaries and a little rearward sweep.
+    for sign in (-1, 1):
+        lateral = sign * side
+        segments = (np.array([.15, .14, .05, .02])[:, None] * lateral
+                    + np.array([.03, .06, -.18, -.24])[:, None] * up - .04 * forward)
+        heads = np.vstack([np.zeros(3), np.cumsum(segments, axis=0)])
+        offsets = _glide_wing_spread(SimpleNamespace(heads=heads), chain, lateral)
+        angles = np.cumsum([offsets[j] for j in chain[:-1]]) * sign
+        deployed = Rotation.from_rotvec(angles[:, None] * forward).apply(segments)
+        assert (deployed @ lateral).sum() > 1.7 * (segments @ lateral).sum()
+        assert np.all(np.abs(np.arctan2(deployed @ up, deployed @ lateral)) < np.deg2rad(9))
+        np.testing.assert_allclose(deployed @ forward, segments @ forward, atol=1e-9)
+        open_heads = np.vstack([np.zeros(3), np.cumsum(deployed, axis=0)])
+        assert not _glide_wing_spread(SimpleNamespace(heads=open_heads), chain, lateral)
+
+
 def main():
+    check_hanging_wing_spread()
     for bad in ({'motion': []}, {'motion': 'none'}, {'amplitude': False}, {'amplitude': float('nan')},
                 {'cycles': 2.0}, {'duration_s': 1}, {'travel_m': .1}, {'phase_lag': .2},
                 {'name': 'TS_idle_2s'}, {'unknown': True}, {'name': '\n'}, {'amplitude': 10**400},

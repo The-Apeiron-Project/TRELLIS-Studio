@@ -263,6 +263,58 @@ def _bird_orientation(heads, parents, named, trunk, lateral, axis, wing_nodes, h
             any(sign == direction for sign, _ in geometry))
 
 
+def _perched_bird(heads, children, trunk, wings, feet, axis, lateral, height):
+    """Resolve an upright bird from a hooked beak, two forward feet and two drooping wing tips."""
+    chest = heads[trunk]
+    full_wings = []
+    for wing in wings:
+        chain = list(wing)
+        station = (heads[chain[-1]] - chest)[[0, 2]] @ lateral
+        while len(children[chain[-1]]) == 1:
+            child, = children[chain[-1]]
+            pos = heads[child]
+            reach = (pos - chest)[[0, 2]] @ lateral
+            if reach * np.sign(station) < .85 * abs(station) or pos[1] >= heads[chain[-1]][1]:
+                break
+            chain.append(child)
+        if len(chain) == len(wing) or chest[1] - heads[chain[-1]][1] < .29 * height:
+            return None
+        full_wings.append(chain)
+
+    # The face must be a separate midline branch above the wing attachment.
+    signs = set()
+    for joint in children[trunk]:
+        if joint in {wing[0] for wing in wings}:
+            continue
+        previous = chest
+        while len(children[joint]) == 1:
+            crown = heads[joint]
+            joint, = children[joint]
+            tip = heads[joint]
+            extent = (tip - chest)[[0, 2]]
+            bill = (tip - crown)[[0, 2]]
+            ahead = extent @ axis
+            if (not children[joint] and crown[1] - chest[1] > .16 * height
+                    and crown[1] > previous[1] and .025 * height < crown[1] - tip[1] < .20 * height
+                    and abs(ahead) > .12 * height and abs(extent @ lateral) < .10 * height
+                    and bill @ axis * np.sign(ahead) > .055 * height):
+                signs.add(int(np.sign(ahead)))
+            previous = crown
+    if len(signs) != 1:
+        return None
+    direction, = signs
+    for leg in feet:
+        ankle = leg[-1]
+        toe = ankle
+        while len(children[toe]) == 1:
+            toe, = children[toe]
+        reach = heads[toe] - heads[ankle]
+        if (reach[[0, 2]] @ axis * direction < .08 * height or abs(reach[1]) > .10 * height
+                or abs(reach[[0, 2]] @ lateral) > .09 * height):
+            return None
+    return direction, tuple(full_wings)
+
+
 def _detect_bird(heads, parents, children, names, floor, height, evidence, surface_points):
     pairs = _lateral_branches(heads, parents, children, floor, height)
     if not pairs:
@@ -291,6 +343,15 @@ def _detect_bird(heads, parents, children, names, floor, height, evidence, surfa
                       and min(heads[path[-1]][1] for path in wings) >= floor + .34 * height)
             if paired and max(lengths) <= (.52 if named_wings and tail else .42) * height:
                 support_profile = 'short bilateral supports'
+                perched = _perched_bird(heads, children, trunk, wings, feet_off_axis, axis, lateral, height)
+                if perched and direction in (None, perched[0]):
+                    perched_direction, full_wings = perched
+                    labelled_body = any(tokens & (BIRD_FACE | {'tail'}) for joint, tokens in named.items()
+                                        if joint not in wing_nodes)
+                    named_hand = any(named[joint] & HUMANOID_HAND for path in full_wings for joint in path)
+                    if not named_hand and (direction is not None or not labelled_body):
+                        direction, wings = perched_direction, full_wings
+                        orientation = 'descending beak and two forward feet'
             if paired and not support_profile and direction is not None and tail and raised_head:
                 pelvis = np.mean([heads[path[0]][[0, 2]] for path in feet_off_axis], axis=0)
                 # Long-legged birds still carry a horizontally separated chest, neck and tail.

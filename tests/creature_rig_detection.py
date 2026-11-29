@@ -84,7 +84,47 @@ def as_document(bones, *, rotate_deg=0, scale=1., translate=None):
                 scenes=[dict(nodes=[0])])
 
 
+def perched_bird(*, reverse_toe=False, hooked=True):
+    bones = [bone('j0', None, 0., .42, -.03), bone('j1', 'j0', 0., .71, .10)]
+    def chain(parent, poses):
+        result = []
+        for xyz in poses:
+            result.append(len(bones))
+            name = f'j{len(bones)}'
+            bones.append(bone(name, parent, *xyz))
+            parent = name
+        return result
+
+    chain('j1', [(0., .82, .12), (0., .95, .18), (0., .88 if hooked else .97, .26)])
+    wings = {}
+    for sign, side in ((1, 'left'), (-1, 'right')):
+        wings[side] = chain('j1', [(sign*x, y, z) for x, y, z in (
+            (.09, .73, .08), (.28, .82, .08), (.49, .63, .05), (.52, .32, .01))])
+        toe_z = -.18 if reverse_toe and sign < 0 else .10
+        chain('j0', [(sign*.12, .41, -.03), (sign*.14, .25, -.08), (sign*.13, .06, -.04),
+                     (sign*.13, .04, .02), (sign*.13, .04, toe_z)])
+    return bones, wings
+
+
 class CreatureRigDetectionTest(unittest.TestCase):
+    def test_perched_bird_keeps_drooping_wings_and_direction_on_an_unnamed_rig(self):
+        bones, wings = perched_bird()
+        draft = detect_creature_draft(bones)
+        self.assertEqual(draft['family'], 'bird')
+        self.assertEqual(draft['wings'], wings)
+        np.testing.assert_allclose(draft['forward'], [0., 0., 1.])
+        glb = as_document(bones, rotate_deg=65, scale=.34, translate=[1., -2., 3.])
+        detected = detect_creature_glb(glb)
+        self.assertEqual(detected['family'], 'bird')
+        self.assertEqual(detected['wings'], {side: [j+1 for j in chain] for side, chain in wings.items()})
+        np.testing.assert_allclose(detected['forward'], [math.sin(math.radians(65)), 0., math.cos(math.radians(65))])
+
+    def test_perched_bird_needs_agreement_between_head_and_both_feet(self):
+        for options in ({'reverse_toe': True}, {'hooked': False}):
+            with self.subTest(options=options):
+                bones, _ = perched_bird(**options)
+                self.assertNotEqual(detect_creature_draft(bones)['family'], 'bird')
+
     def test_generic_quadruped_four_roles_and_signed_axis(self):
         bones, expected = stand()
         result = detect_creature_draft(bones)

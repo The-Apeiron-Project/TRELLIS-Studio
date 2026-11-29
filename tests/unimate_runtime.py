@@ -1,6 +1,10 @@
 """CPU checks for native UniMate contract and exact glTF conversion."""
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import hashlib
+import os
 import sys
 import unittest
 
@@ -9,10 +13,30 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from unimate_rig import encode, facing_from_pair, rest_rig, validate_conditioning_names
-from unimate_runtime import checked_manifest
+from unimate_runtime import checked_manifest, installation_root, verify_models
 
 
 class NativeUniMate(unittest.TestCase):
+    def test_shared_installation_verifies_the_configured_weights(self):
+        with TemporaryDirectory() as folder:
+            checkout = Path(folder) / 'worktree'
+            home = Path(folder) / 'installed'
+            home.mkdir()
+            data = b'pinned component'
+            (home / 'weights').write_bytes(data)
+            files = {'weights': (len(data), hashlib.sha256(data).hexdigest())}
+            with patch.dict(os.environ, TRELLIS_UNIMATE_HOME=''):
+                self.assertEqual(installation_root(checkout), checkout)
+            with patch.dict(os.environ, TRELLIS_UNIMATE_HOME='relative'):
+                with self.assertRaisesRegex(ValueError, 'absolute'):
+                    installation_root(checkout)
+            with patch.dict(os.environ, TRELLIS_UNIMATE_HOME=str(home)), patch('unimate_runtime.MODEL_FILES', files):
+                self.assertEqual(installation_root(checkout), home)
+                verify_models(checkout)
+                (home / 'weights').write_bytes(b'changed')
+                with self.assertRaisesRegex(ValueError, 'pinned'):
+                    verify_models(checkout)
+
     def sample(self):
         parents = [-1, 0, 0, 0, 3]
         offsets = np.array([[0., .5, 0.], [-.25, -.5, 0.], [.25, -.5, 0.], [0., .3, 0.], [0., .2, .1]])

@@ -16,6 +16,8 @@ Both engines run locally. Windows Setup offers Kimodo CPU and experimental UniMa
 
 To add it later, use **Install UniMate motion generation** in the Start menu. Use **Repair or resume components** after an interruption. Verified files under `models/unimate/` can be reused. The Setup executable contains the installer scripts and manifest.
 
+When running a second Studio checkout on the same PC, set `TRELLIS_UNIMATE_HOME` for that process to the absolute path of the Studio installation that already contains UniMate. The checkout uses the installed component and verifies the pinned model files before generation.
+
 ## Optional automatic installation on Windows
 
 1. Prepare an initialized **WSL2 Linux x64** distribution with Python 3.10 or newer and glibc 2.35 or newer; Ubuntu 22.04 or newer is the reference. Your CPU needs AVX2, FMA and F16C. Allow at least **12 GiB free inside WSL**. This motion engine does not need an NVIDIA GPU or CUDA.
