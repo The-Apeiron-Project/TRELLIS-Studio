@@ -107,6 +107,73 @@ def perched_bird(*, reverse_toe=False, hooked=True):
 
 
 class CreatureRigDetectionTest(unittest.TestCase):
+    def centaur(self, *, forelegs=True):
+        bones = [bone('root', None, 0., .95, -.43), bone('withers', 'root', 0., .98, .50),
+                 bone('waist', 'withers', 0., 1.19, .50), bone('chest', 'waist', 0., 1.48, .50),
+                 bone('neck', 'chest', 0., 1.64, .50), bone('skull', 'neck', 0., 1.84, .50)]
+        for sign, side in ((1, 'left'), (-1, 'right')):
+            chains = [(side, 'chest', ((.17, 1.59, .50), (.31, 1.38, .52), (.45, 1.18, .55))),
+                      (side + 'hind', 'root', ((.19, .90, -.45), (.20, .52, -.51), (.20, .06, -.50)))]
+            if forelegs:
+                chains.append((side + 'fore', 'withers', ((.18, .90, .50), (.17, .49, .48), (.17, .06, .50))))
+            for tag, parent, positions in chains:
+                for i, (x, y, z) in enumerate(positions):
+                    name = f'{tag}_{i}'
+                    bones.append(bone(name, parent, sign * x, y, z))
+                    parent = name
+        return bones
+
+    def test_centaur_uses_bust_head_and_arms_on_the_front_axle(self):
+        bones = self.centaur()
+        document = as_document(bones, rotate_deg=42, scale=.3, translate=[2., .7, -3.])
+        for node in document['nodes']:
+            node['name'] = ''
+        family = detect_creature_glb(document)
+        self.assertEqual(family['family'], 'centaur')
+        self.assertEqual(family['head'], 6)
+        self.assertEqual(family['torso'], [3, 4, 5])
+        self.assertEqual(set(family['arms']), {'left', 'right'})
+        self.assertTrue(all(len(p) == 3 for p in family['legs'].values()))
+        np.testing.assert_allclose(family['forward'], [math.sin(math.radians(42)), 0., math.cos(math.radians(42))])
+
+    def test_centaur_with_level_outstretched_arms_keeps_its_four_hoof_chains(self):
+        bones = self.centaur()
+        for entry in bones:
+            if entry['name'].split('_')[0] in ('left', 'right'):
+                entry['head'][1] = 1.59
+        family = detect_creature_draft(bones)
+        self.assertEqual(family['family'], 'centaur')
+        self.assertEqual(len(family['legs']), 4)
+
+    def test_two_supports_need_four_separate_grounded_mesh_columns(self):
+        from unittest.mock import patch
+        from creature_rig_detection import complete_predicted_centaur
+        raw = self.centaur(forelegs=False)
+        def column(x, z):
+            return [(x + .046 * math.cos(theta), y, z + .048 * math.sin(theta))
+                    for y in np.linspace(0, .94, 65) for theta in np.linspace(0, 2 * math.pi, 18, endpoint=False)]
+        base = column(.20,-.50) + column(-.20,-.50) + [(0.,1.90,.50)]
+        four = base + column(.17,.50) + column(-.17,.50)
+        skirt = base + [(x,y,.50) for x in np.linspace(-.35,.35,51) for y in np.linspace(0,.8,25)]
+        for points, fitted in ((four, True), (base, False), (skirt, False),
+                               (base + column(0.,-.95), False), (four + column(0.,-.95), False)):
+            with self.subTest(point_count=len(points)), patch('creature_rig_detection._surface_positions', return_value=np.array(points)):
+                result = complete_predicted_centaur(raw, None)
+                if fitted:
+                    self.assertEqual(detect_creature_draft(result)['family'], 'centaur')
+                    self.assertEqual(len(result), len(raw) + 8)
+                else:
+                    self.assertIs(result, raw)
+        quadruped, _ = stand()
+        self.assertIs(complete_predicted_centaur(quadruped, None), quadruped)
+        human = self.centaur(forelegs=False)
+        for entry in human:
+            if entry['name'].endswith(('hind_0','hind_1','hind_2')) or entry['name'] == 'root':
+                entry['head'][2] += 1.
+        with patch('creature_rig_detection._surface_positions', return_value=np.array(four)):
+            self.assertIs(complete_predicted_centaur(human, None), human)
+
+
     def dragon(self, duplicated=False):
         bones, legs = stand()
         def chain(points):

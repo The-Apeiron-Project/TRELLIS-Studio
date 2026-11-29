@@ -518,6 +518,268 @@ def _detect_dragon(heads, parents, children, names, chains, floor, height, evide
     return dict(result, tail=tail)
 
 
+def _human_bust(heads, parents, children, floor, height):
+    """Look for two opposed articulated arms and a central rising head on the same chest."""
+    candidates = []
+    for joint, origin in heads.items():
+        if len(children[joint]) < 3 or origin[1] < floor + .55 * height:
+            continue
+        branches = []
+        for start in children[joint]:
+            path = [start]
+            while len(children[path[-1]]) == 1:
+                path.append(children[path[-1]][0])
+            branches.append(path)
+        for a, b in combinations(branches, 2):
+            # A low, short clavicle helper can precede the actual shoulder.
+            arms = []
+            for path in (a, b):
+                path = path[1:] if len(path) >= 4 and heads[path[1]][1] > heads[path[0]][1] + .08 * height else path
+                if len(path) < 3:
+                    break
+                shoulder, end = heads[path[0]], heads[path[-1]]
+                reach = end[[0, 2]] - origin[[0, 2]]
+                if (end[1] < floor + .36 * height or end[1] > shoulder[1] + .045 * height
+                        or np.linalg.norm(reach) < .145 * height):
+                    break
+                arms.append((path, reach))
+            if len(arms) != 2:
+                continue
+            (left, u), (right, v) = arms
+            if u @ v >= -.80 * np.linalg.norm(u) * np.linalg.norm(v):
+                continue
+            shoulder_y = max(heads[left[0]][1], heads[right[0]][1])
+            for neck in branches:
+                if neck is a or neck is b:
+                    continue
+                head = next((i for i in neck if heads[i][1] >= shoulder_y + .055 * height
+                             and heads[i][1] >= origin[1] + .12 * height), None)
+                if head is None or np.linalg.norm(heads[head][[0, 2]] - origin[[0, 2]]) > .14 * height:
+                    continue
+                torso = [joint]
+                while (p := parents[torso[0]]) is not None:
+                    delta = heads[torso[0]] - heads[p]
+                    if delta[1] < .035 * height or delta[1] < .72 * np.linalg.norm(delta[[0, 2]]):
+                        break
+                    torso.insert(0, p)
+                # The equine chest can itself carry both forelegs. Never rotate that attachment as a waist.
+                if len(torso) > 1 and len(children[torso[0]]) > 1:
+                    torso.pop(0)
+                torso.extend(neck[:neck.index(head)])
+                candidates.append((joint, torso, head, (left, right), (u - v) / np.linalg.norm(u - v)))
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _detect_centaur(heads, parents, children, chains, floor, height, evidence):
+    if len(chains) != 4:
+        return None
+    bust = _human_bust(heads, parents, children, floor, height)
+    if bust is None:
+        return None
+    chest, torso, head, arms, across = bust
+    for pairing in AXLE_PAIRINGS:
+        footprint = _axles(heads, chains, pairing, height)
+        if footprint is None:
+            continue
+        axis, centre, length, width = footprint
+        distance = (heads[chest][[0, 2]] - centre) @ axis
+        if abs(distance) < .29 * length or abs(across @ axis) > .35:
+            continue
+        forward = axis if distance > 0 else -axis
+        lateral = np.array([forward[1], -forward[0]])
+        def side(i):
+            return 'left' if (heads[i][[0, 2]] - centre) @ lateral > 0 else 'right'
+        fronts, hinds = pairing[::-1] if distance > 0 else pairing
+        legs = {f'{end}_{side(chains[i][0])}': chains[i] for end, axle in (('front', fronts), ('hind', hinds)) for i in axle}
+        for key, path in legs.items():
+            # Continue through a single lower pastern to the hoof; toes that fan out remain a unit.
+            path = list(path)
+            while len(children[path[-1]]) == 1:
+                end = children[path[-1]][0]
+                if heads[end][1] > heads[path[-1]][1] + .015 * height:
+                    break
+                path.append(end)
+            legs[key] = path
+        arm_chains = {side(path[0]): path for path in arms}
+        if len(legs) != 4 or len(arm_chains) != 2:
+            continue
+        # A tail is optional; follow a medial rear-going branch off the equine spine.
+        excluded = set()
+        for chain in [*chains, *arms, torso, [head]]:
+            j = chain[0]
+            while j is not None:
+                excluded.add(j)
+                j = parents[j]
+            excluded.update(_descendants([chain[0]], children))
+        tails = []
+        for joint in heads:
+            if joint in excluded or parents[joint] not in excluded:
+                continue
+            path = [joint]
+            while len(children[path[-1]]) == 1:
+                path.append(children[path[-1]][0])
+            p = heads[path[-1]][[0, 2]] - centre
+            if (len(path) >= 2 and p @ forward < -.65 * length and abs(p @ lateral) < .55 * width):
+                tails.append(path)
+        result = _report('detected', 'Four hoof chains and a separate upright torso, head and two arms were recognized.',
+                         dict(evidence, candidate_family='centaur', orientation='upright torso over the forelegs'),
+                         family='centaur', legs=legs, forward=[float(forward[0]), 0., float(forward[1])])
+        return dict(result, torso=torso, arms=arm_chains, head=head, tail=tails[0] if len(tails) == 1 else [])
+    return None
+
+
+def _surface_positions(source):
+    from glb_data import read, accessor
+    document, binary = read(source)
+    _, _, world, _, _ = gltf_rig(document)
+    instances = [(world[i], primitive['attributes']['POSITION'])
+                 for i, node in enumerate(document['nodes']) if 'mesh' in node
+                 for primitive in document['meshes'][node['mesh']]['primitives']]
+    count = sum(document['accessors'][idx]['count'] for _, idx in instances)
+    stride = max(1, (count + 99999) // 100000)
+    parts = []
+    for transform, idx in instances:
+        positions = accessor(document, binary, idx)[::stride]
+        parts.append(positions @ transform[:3, :3].T + transform[:3, 3])
+    return np.unique(np.concatenate(parts), axis=0) if parts else np.empty((0, 3))
+
+
+def _hoof_patches(points, floor, height):
+    from scipy.ndimage import binary_dilation, label
+    samples = points[points[:, 1] < floor + .055 * height][:, (0, 2)]
+    if len(samples) < 24:
+        return []
+    cells = np.floor((samples - samples.min(0)) / (.012 * height)).astype(int) + 1
+    size = cells.max(0) + 2
+    if max(size) > 1024:
+        return []
+    grid = np.zeros(size, dtype=bool)
+    grid[tuple(cells.T)] = True
+    structure = np.ones((3, 3), dtype=bool)
+    regions, _ = label(binary_dilation(grid, structure), structure)
+    ids = regions[tuple(cells.T)]
+    patches = [samples[ids == i] for i in np.unique(ids)]
+    substantial = [p for p in patches if len(p) >= max(6, .03 * len(samples))]
+    if len(substantial) != 4 or any(np.linalg.norm(np.ptp(p, axis=0)) >= .18 * height for p in substantial):
+        return []
+    return [np.median(p, axis=0) for p in substantial]
+
+
+def _fit_forelegs(points, heads, rear, chest):
+    if len(points) < 64 or not np.isfinite(points).all():
+        return None
+    floor = points[:, 1].min()
+    height = np.ptp(points[:, 1])
+    if height < 1.e-6:
+        return None
+    back = np.array([heads[leg[-1]][[0, 2]] for leg in rear])
+    transverse = back[0] - back[1]
+    if np.linalg.norm(transverse) < .11 * height:
+        return None
+    transverse /= np.linalg.norm(transverse)
+    forward = np.array([-transverse[1], transverse[0]])
+    ahead = (heads[chest][[0, 2]] - back.mean(0)) @ forward
+    if abs(ahead) < .27 * height:
+        return None
+    if ahead < 0:
+        forward *= -1
+    patches = _hoof_patches(points, floor, height)
+    if len(patches) != 4:
+        return None
+    ordered = sorted(patches, key=lambda p: (p - back.mean(0)) @ forward)
+    errors = np.linalg.norm(np.asarray(ordered[:2])[:, None] - back[None, :], axis=2)
+    if min(max(errors[0, 0], errors[1, 1]), max(errors[0, 1], errors[1, 0])) > .085 * height:
+        return None
+    left, right = ordered[2:]
+    gap = left - right
+    if (abs(gap @ forward) > .075 * height or abs(gap @ transverse) < .12 * height
+            or np.linalg.norm((left + right) / 2 - heads[chest][[0, 2]]) > .13 * height):
+        return None
+    # Trace each column upward through separate cross-sections. A skirt, dropped hand or tail
+    # may reach the floor without supplying two narrow load-bearing columns at shin height.
+    legs = {}
+    lateral = np.array([forward[1], -forward[0]])
+    for hoof in (left, right):
+        sign = (hoof - back.mean(0)) @ lateral
+        levels = []
+        anchor = hoof
+        for band in (.035, .13, .285, .445):
+            slab = points[abs(points[:, 1] - (floor + height * band)) < .027 * height]
+            nearby = slab[np.linalg.norm(slab[:, (0, 2)] - anchor, axis=1) < .115 * height]
+            nearby = nearby[((nearby[:, (0, 2)] - back.mean(0)) @ lateral) * np.sign(sign) > .018 * height]
+            if len(nearby) < 6:
+                return None
+            if band <= .285 and np.max(np.ptp(nearby[:, (0, 2)], axis=0)) > .18 * height:
+                return None
+            anchor = np.median(nearby[:, (0, 2)], axis=0)
+            levels.append([float(anchor[0]), float(floor + height * band), float(anchor[1])])
+        toe = hoof + forward * .027 * height
+        legs['left' if sign > 0 else 'right'] = levels[::-1] + [[float(toe[0]), float(floor + height * .008), float(toe[1])]]
+    return legs if len(legs) == 2 else None
+
+
+def complete_predicted_centaur(bones, source):
+    """Fit absent forelegs only on a fresh two-support prediction with four corroborating mesh contacts."""
+    indices = {bone['name']: i for i, bone in enumerate(bones)}
+    heads = {i: np.asarray(b['head']) for i, b in enumerate(bones)}
+    parents = {i: indices.get(b['parent']) for i, b in enumerate(bones)}
+    children = defaultdict(list)
+    for i, p in parents.items():
+        children[p].append(i)
+    floor = min(p[1] for p in heads.values())
+    height = max(p[1] for p in heads.values()) - floor
+    rear, branched = _support_chains(heads, parents, children, floor, height)
+    if branched or len(rear) != 2 or height <= 1.e-6:
+        return bones
+    bust = _human_bust(heads, parents, children, floor, height)
+    if bust is None:
+        return bones
+    chest, _, head, _, _ = bust
+    rear_midpoint = np.mean([heads[path[-1]][[0, 2]] for path in rear], axis=0)
+    if np.linalg.norm(heads[chest][[0, 2]] - rear_midpoint) < .27 * height:
+        return bones
+    try:
+        forelegs = _fit_forelegs(_surface_positions(source), heads, rear, chest)
+    except ValueError:
+        return bones
+    if forelegs is None:
+        return bones
+    # Use the nearest shared equine-spine ancestor below the human torso.
+    target = np.mean([p[0] for p in forelegs.values()], axis=0)
+    ancestors = []
+    j = parents[chest]
+    while j is not None:
+        ancestors.append(j)
+        j = parents[j]
+    if not ancestors:
+        return bones
+    parent = min(ancestors, key=lambda i: np.linalg.norm(heads[i] - target))
+    # UniMate accepts 71 joints. Merge only sub-cranial terminal helpers clustered
+    # around the same parent before the first skin solve. Keep fingers, jaw branches and neck.
+    # Limit pruning to a small near-capacity draft. Large or facially detailed rigs keep their joints.
+    from unimate_rig import MAX_JOINTS
+    excess = len(bones) + 8 - MAX_JOINTS
+    if not 0 < excess <= 4:
+        excess = 0
+    cranial = _descendants([head], children) - {head}
+    leaves = [i for i in cranial if not children[i] and len(children[parents[i]]) >= 3
+              and np.linalg.norm(heads[i] - heads[parents[i]]) < .11 * height]
+    leaves.sort(key=lambda i: np.linalg.norm(heads[i] - heads[parents[i]]))
+    removed = set(leaves[:excess])
+    fitted = [b for i, b in enumerate(bones) if i not in removed]
+    for side, joints in forelegs.items():
+        previous = bones[parent]['name']
+        for role, start, end in zip(('upper', 'knee', 'pastern', 'hoof'), joints, joints[1:]):
+            name = 'fore_' + side + '_' + role
+            if name in indices:
+                return bones
+            fitted.append(dict(name=name, parent=previous, head=start, tail=end))
+            previous = name
+    return fitted if detect_creature_draft(fitted)['family'] == 'centaur' else bones
+
+
+
+
 def _detect(heads, parents, names, surface_points=None):
     evidence = dict(joints=len(heads))
     if len(heads) < 7:
@@ -532,6 +794,9 @@ def _detect(heads, parents, names, surface_points=None):
     chains, branched = _support_chains(heads, parents, children, floor, height)
     evidence['support_chains'] = len(chains)
     if not branched:
+        centaur = _detect_centaur(heads, parents, children, chains, floor, height, evidence)
+        if centaur is not None:
+            return centaur
         dragon = _detect_dragon(heads, parents, children, names, chains, floor, height, evidence)
         if dragon is not None:
             return dragon
