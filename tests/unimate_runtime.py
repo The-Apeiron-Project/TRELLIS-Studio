@@ -99,6 +99,32 @@ class NativeUniMate(unittest.TestCase):
                          ['Right Thigh', 'Left Thigh', 'Right Upper Arm', 'Left Upper Arm',
                           'Right Wing', 'Left Wing End', 'Tail', 'Tail End', 'Right Wing End'])
 
+    def test_centaur_conditioning_distinguishes_hooves_from_hands(self):
+        legs = {'front_left': [1, 2], 'front_right': [3, 4], 'hind_left': [5, 6], 'hind_right': [7, 8]}
+        arms = {'left': [13, 14, 15, 16, 17], 'right': [20, 21, 22]}
+        torso = [0, 9, 10, 11]
+        head = 12
+        parents = {0: None, 18: 16, 19: 18, 23: 12, 24: 0, 25: 24}
+        for chain in [*legs.values(), torso[1:] + [head], *arms.values()]:
+            parents[chain[0]] = 10 if chain in arms.values() else 0
+            parents.update({b: a for a, b in zip(chain, chain[1:])})
+        names = {i: f'joint_{i}' for i in parents}
+        points = {i: np.zeros(3) for i in parents}
+        for role, (origin, tip) in legs.items():
+            side = 1 if role.endswith('left') else -1
+            end = 1 if role.startswith('front') else -1
+            points[origin] = np.array([side, 1, end])
+            points[tip] = np.array([side, 0, end])
+        report = dict(family='centaur', status='detected', forward=[0, 0, 1], legs=legs, arms=arms,
+                      torso=torso, head=head, tail=[24, 25])
+        with patch('unimate_rig.detect_creature_glb', return_value=report):
+            family, _, _, _, labels = creature_plan({}, names, parents, points, 0, None)
+        self.assertEqual(family, 'centaur')
+        self.assertEqual([labels[names[i]] for i in [0, 2, 4, 6, 8, 10, 11, 12, 16, 17, 18, 19, 22, 23, 25]],
+                         ['Hips', 'Left Front Hoof', 'Right Front Hoof', 'Left Rear Hoof', 'Right Rear Hoof',
+                          'Chest', 'Neck', 'Head', 'Left Hand', 'Left Finger End', 'Left Finger',
+                          'Left Finger End', 'Right Hand', 'Head End', 'Tail End'])
+
     def test_only_verified_root_prefix_may_be_omitted(self):
         document, motion, condition = self.sample()
         original_position = [0., .2, 0.]

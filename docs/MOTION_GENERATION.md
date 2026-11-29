@@ -10,6 +10,8 @@ Both engines run locally. Windows Setup offers Kimodo CPU and experimental UniMa
 
 For a dragon with four legs and two wings, open **Creatures** after rigging. **Dragon flap and glide** previews three wingbeats and a glide on the selected model. To compare a generated take, open **My animations**, choose UniMate and describe the flight in the prompt. You can play each saved clip separately under **Added**. The preset defaults to five seconds and UniMate samples two seconds.
 
+For a centaur, use the **Creatures** workspace after rigging. Studio maps its human upper body and its four equine legs separately for UniMate. Compare the generated take with the centaur walk preset on the same model. Use the floor grid to check each hoof as it plants.
+
 ## Optional UniMate installation on Windows
 
 1. Initialize a WSL2 Linux x64 distribution, such as Ubuntu 22.04. UniMate needs one NVIDIA GPU visible to Windows and WSL2 with compute capability 8.6 or 8.9, at least 6,000 MiB VRAM and Windows driver 551.61 or later.
