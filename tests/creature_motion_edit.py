@@ -48,6 +48,18 @@ def skeleton(kind):
             name = f'wing_{side}'
             rows.extend([(name, 'root', [side*.2, 1.1, 0]),
                          (name+'_outer', name, [side*.7, 1.1, .1])])
+    elif kind == 'perched_bird':
+        rows = [('pelvis', None, [0., .44, 0.]), ('chest', 'pelvis', [0., .77, .15]),
+                ('neck', 'chest', [0., .84, .17]), ('head', 'neck', [0., .97, .24]),
+                ('beak', 'head', [0., .92, .33])]
+        for sign in (-1, 1):
+            for parent, key, points in (
+                ('chest', 'wing', [(.08,.76,.15), (.20,.78,.10), (.32,.85,.09), (.48,.68,.04), (.51,.32,.01)]),
+                ('pelvis', 'leg', [(.11,.43,.01), (.13,.25,-.06), (.14,.08,-.03), (.14,.04,.04), (.14,.04,.13)])):
+                for i, (x, y, z) in enumerate(points):
+                    name = f'{key}_{sign}_{i}'
+                    rows.append((name, parent, [sign*x, y, z]))
+                    parent = name
     elif kind == 'bird_flight':
         rows.extend([('neck', 'root', [0, 1.13, .24]), ('head', 'neck', [0, 1.37, .46]),
                      ('beak', 'head', [0, 1.30, .67]), ('tail', 'root', [0, .91, -.59])])
@@ -378,6 +390,47 @@ def check_hanging_wing_spread():
         assert not _glide_wing_spread(SimpleNamespace(heads=open_heads), chain, lateral)
 
 
+def check_perched_glide(root):
+    src, out = root/'perched.glb', root/'perched-flight.glb'
+    fixture(src, 'perched_bird', rotated=True, scale=.37)
+    report = write_creature_clip(src, out, {'motion': 'bird_flap_glide'})
+    data, _, tracks = clip_tracks(out)
+    _, _, rest, _, _ = gltf_rig(data)
+    posed = copy.deepcopy(data)
+    for (node, attr), values in tracks.items():
+        posed['nodes'][node][attr] = values[-1].tolist()
+    _, _, world, _, _ = gltf_rig(posed)
+    forward = np.array(report['forward'])
+    names = {n['name']: i for i, n in enumerate(data['nodes'])}
+    def vector(matrices, start, end):
+        return matrices[names[end]][:3, 3] - matrices[names[start]][:3, 3]
+    trunk = vector(world, 'pelvis', 'chest')
+    assert 8 < np.rad2deg(np.arctan2(trunk[1], trunk @ forward)) < 22.
+    np.testing.assert_allclose(vector(world, 'head', 'beak'), vector(rest, 'head', 'beak'), atol=1e-6)
+    assert len(report['tucked_leg_chains']) == 2
+    for leg in report['tucked_leg_chains'].values():
+        knee = world[leg[1]][:3, 3] - world[leg[0]][:3, 3]
+        shank = world[leg[2]][:3, 3] - world[leg[1]][:3, 3]
+        toe = world[leg[-1]][:3, 3] - world[leg[-2]][:3, 3]
+        assert abs(np.dot(knee, shank)) < .65 * np.linalg.norm(knee) * np.linalg.norm(shank)
+        assert toe @ forward < -.8 * np.linalg.norm(toe)
+    for chain in report['wing_chains'].values():
+        ends = world[chain[-1]][:3, 3] - world[chain[0]][:3, 3]
+        arc = sum(np.linalg.norm(rest[v][:3, 3]-rest[u][:3, 3]) for u, v in zip(chain, chain[1:]))
+        assert abs(ends @ np.cross([0.,1.,0.], forward)) > .8 * arc
+    loop = root/'perched-flapping.glb'
+    loop_report = write_creature_clip(src, loop, {'motion': 'bird_flight'})
+    inspect_clip(src, loop, 'bird_flight', duration=3)
+    _, _, loop_tracks = clip_tracks(loop)
+    assert loop_report['loop'] and loop_report['cycles'] == 4 and loop_report['tucked_legs'] == 2
+    np.testing.assert_allclose(loop_tracks[(names['pelvis'], 'rotation')][0],
+                               tracks[(names['pelvis'], 'rotation')][0], atol=1e-6)
+    for chain in report['wing_chains'].values():
+        shoulder = Rotation.from_quat(loop_tracks[(chain[0], 'rotation')])
+        midstroke = (shoulder[0].inv() * shoulder).magnitude() > .2
+        assert np.count_nonzero(~midstroke[:-1] & midstroke[1:]) == 4
+
+
 def main():
     check_hanging_wing_spread()
     for bad in ({'motion': []}, {'motion': 'none'}, {'amplitude': False}, {'amplitude': float('nan')},
@@ -391,6 +444,7 @@ def main():
     assert new_motions <= set(GLB_CREATURE_MOTIONS) and not new_motions & set(CREATURE_MOTIONS)
     with TemporaryDirectory(prefix='trellis-creature-tracks-') as temporary:
         root = Path(temporary)
+        check_perched_glide(root)
         for motion, kind in [('test', 'serpentine'), ('quadruped', 'quadruped'), ('quadruped_walk', 'quadruped_walk'),
                              ('serpentine', 'serpentine'), ('winged', 'winged'),
                              ('bird_flight', 'bird_flight'), ('swim', 'swim')]:

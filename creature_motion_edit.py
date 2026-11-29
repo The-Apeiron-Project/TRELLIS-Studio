@@ -371,10 +371,12 @@ def _continuous(values, *, loop=True):
     return values.astype('<f4')
 
 
-def _rotation(rig, index, axis, angle):
+def _rotation(rig, index, axis, angle, *, rest_offset=None):
     local = rig.local[index][:3, :3]
     base = local / np.linalg.norm(local, axis=0)
     delta = Rotation.from_rotvec(angle[:, None] * (rig.rest[index].T @ _unit(axis))).as_matrix()
+    if rest_offset is not None:
+        delta = rest_offset @ delta
     return _continuous(Rotation.from_matrix(base @ delta).as_quat())
 
 
@@ -406,12 +408,9 @@ def _bird_setup(rig, detection):
     return wings, forward, lateral, extensions, span
 
 
-def _bird_tracks(rig, detection, times, options):
-    wings, forward, lateral, extensions, span = _bird_setup(rig, detection)
+def _open_wing_loop(rig, detection, wings, forward, lateral, extensions, phase, amplitude):
     # The lifted rest pose represents an already airborne bird. Timing and bend
     # offsets keep the inner wing and tip from moving as a single rigid flap.
-    amplitude = math.tanh(options['amplitude']) / math.tanh(1.)
-    phase = math.tau * options['cycles'] * times.astype(float) / times[-1]
     rotations = {}
     for chain, along in zip(wings.values(), extensions):
         direction = math.copysign(1., along)
@@ -427,7 +426,10 @@ def _bird_tracks(rig, detection, times, options):
         rotations[chain[0]] = _rotation(rig, chain[0], lateral, np.deg2rad(38. + 2.*np.sin(phase)))
         tucked += 1
     rotations[rig.root] = _rotation(rig, rig.root, lateral, np.deg2rad(2.5*amplitude*np.sin(phase+.65)))
-    lift = .16 * span
+    return rotations, tucked
+
+
+def _in_place_flight(rig, wings, forward, span, lift, cycles, phase, amplitude, rotations, tucked):
     rise = lift + .018 * span * amplitude * (np.sin(phase-.3) + math.sin(.3))
     parent = rig.parents.get(rig.root)
     linear = rig.world[parent][:3, :3] if parent is not None else np.eye(3)
@@ -435,11 +437,11 @@ def _bird_tracks(rig, detection, times, options):
     root_values = (rig.local[rig.root][:3, 3] + rise[:, None] * direction).astype('<f4')
     root_values[-1] = root_values[0]
     return rotations, {rig.root: root_values}, dict(
-        flight='flapping', wingspan_m=span, lift_m=lift, cycles=options['cycles'], tucked_legs=tucked,
+        flight='flapping', wingspan_m=span, lift_m=lift, cycles=cycles, tucked_legs=tucked,
         wing_chains=copy.deepcopy(wings), forward=forward.tolist())
 
 
-def _leg_tuck_plan(rig, chain, forward, lateral, blocked):
+def _leg_tuck_plan(rig, chain, forward, lateral, blocked, body_pitch):
     """Aim a weighted leg's sagittal segments rearwards without changing their lengths."""
     if len(chain) < 2 or set(chain) & blocked or not set(chain[1:]) & rig.weighted:
         return None
@@ -455,13 +457,15 @@ def _leg_tuck_plan(rig, chain, forward, lateral, blocked):
     if np.any(length < 1e-6) or np.dot(segments[0], UP) >= -.35 * length[0]:
         return None
     heading = np.arctan2(-segments @ forward, -segments @ UP)
-    angles, poses, cumulative = [], [], 0.
-    rearward_headings = (57., 75., 74., 58., 56.)
+    angles, poses, cumulative = [], [], body_pitch
+    # On a pitched body, fold the shank under the belly and align the toes
+    # behind it. Applying the old tuck on top of pitch straightens the leg.
+    rearward_headings = (26., 106., 95., 82., 80.) if body_pitch else (57., 75., 74., 58., 56.)
     for index, angle in enumerate(heading):
         # Draw the lower leg back while leaving the foot slightly down to soften the ankle bend.
         desired = math.radians(rearward_headings[min(index, len(rearward_headings)-1)])
         wanted = desired - angle - cumulative
-        limit = math.radians(84. if index == 0 else 55.)
+        limit = math.radians(100. if body_pitch and index == 1 else 84. if index == 0 else 55.)
         change = float(np.clip(math.atan2(math.sin(wanted), math.cos(wanted)), -limit, limit))
         cumulative += change
         angles.append(change)
@@ -474,12 +478,12 @@ def _leg_tuck_plan(rig, chain, forward, lateral, blocked):
     return joints, angles
 
 
-def _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure, tuck_amount):
+def _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure, tuck_amount, body_pitch):
     legs = detection.get('legs') or {}
     if set(legs) != {'left', 'right'} or set(legs['left']) & set(legs['right']):
         return {}, {}
     blocked = {rig.root, *(joint for chain in wings.values() for joint in chain)}
-    plans = {side: _leg_tuck_plan(rig, chain, forward, lateral, blocked) for side, chain in legs.items()}
+    plans = {side: _leg_tuck_plan(rig, chain, forward, lateral, blocked, body_pitch) for side, chain in legs.items()}
     if any(plan is None for plan in plans.values()):
         return {}, {}
     tracks, chains = {}, {}
@@ -491,7 +495,7 @@ def _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure, tuck_am
     return tracks, chains
 
 
-def _glide_wing_spread(rig, chain, outward):
+def _glide_wing_spread(rig, chain, outward, flight_up=UP):
     """Fit the frontal angles of a hanging wing while preserving its rearward sweep."""
     segments = np.diff([rig.heads[j] for j in chain], axis=0)
     reach = segments @ outward
@@ -503,29 +507,80 @@ def _glide_wing_spread(rig, chain, outward):
     # a folded-back branch cannot be placed from the frontal projection alone.
     if np.any(reach < -.12 * lengths) or rise[-1] > -.42 * lengths[-1]:
         return {}
+    # After pitching a perched bird, level the primaries against the flight
+    # horizon. Both the new up vector and the segment vectors are in rest space.
+    rise = segments @ flight_up
+    lengths = np.hypot(reach, rise)
+    if lengths.sum() < 1e-6:
+        return {}
     station = (np.cumsum(lengths) - .5 * lengths) / lengths.sum()
     target = np.deg2rad(np.interp(station, [0., .45, 1.], [8., 5., -4.]))
     absolute = np.clip(target - np.arctan2(rise, reach), -np.pi/2, np.pi/2)
     return dict(zip(chain[:-1], np.diff(absolute, prepend=0.)))
 
 
-def _bird_glide_tracks(rig, detection, times, options):
+def _perched_body_pitch(rig, detection, wings, forward):
+    """Estimate flight pitch only on a perched body with an identifiable neck and beak."""
+    legs = detection.get('legs') or {}
+    chest = rig.parent[wings['left'][0]]
+    if (chest is None or chest != rig.parent[wings['right'][0]]
+            or set(legs) != {'left', 'right'} or not all(legs.values())):
+        return 0., []
+    neck = [j for j in rig.children[chest] if j not in (wings['left'][0], wings['right'][0])]
+    if len(neck) != 1:
+        return 0., []
+    while len(rig.children[neck[-1]]) == 1:
+        neck.append(rig.children[neck[-1]][0])
+    if len(neck) < 2 or rig.children[neck[-1]]:
+        return 0., []
+    beak = rig.heads[neck[-1]] - rig.heads[neck[-2]]
+    if beak @ forward <= 0 or beak @ UP >= 0:
+        return 0., []
+    hips = np.mean([rig.heads[leg[0]] for leg in legs.values()], axis=0)
+    body = rig.heads[chest] - hips
+    elevation = math.atan2(body @ UP, body @ forward)
+    if not math.radians(42.) < elevation < math.radians(94.):
+        return 0., []
+    return min(elevation - math.radians(14.), math.radians(54.)), neck[:-1]
+
+
+def _bird_solve(rig, detection, times, options):
     wings, forward, lateral, extensions, span = _bird_setup(rig, detection)
     elapsed = times.astype(float)
     duration = elapsed[-1]
-    flaps = 3 if options['motion'] == 'bird_flap_glide' else 0
-    glide_start = float(times[int(np.searchsorted(times, .56 * duration))]) if flaps else 0.
-    phase = np.clip(elapsed / glide_start, 0., 1.) if flaps else np.zeros(len(times))
-    glide = np.clip((elapsed - glide_start) / (duration - glide_start), 0., 1.)
     amplitude = math.tanh(options['amplitude']) / math.tanh(1.)
+    sides = [math.copysign(1., along) * lateral for along in extensions]
+    spreads = [_glide_wing_spread(rig, chain, side) for chain, side in zip(wings.values(), sides)]
+    # A verified pair of hanging wings distinguishes a perched bird from
+    # an already airborne rig, whose established motion needs no body fitting.
+    pitch, neck = _perched_body_pitch(rig, detection, wings, forward) if all(spreads) else (0., [])
+    loop = options['motion'] == 'bird_flight'
+    if loop:
+        flaps = options['cycles']
+        loop_angle = math.tau * flaps * elapsed / duration
+        if not pitch:
+            rotations, tucked = _open_wing_loop(rig, detection, wings, forward, lateral, extensions, loop_angle, amplitude)
+            return _in_place_flight(rig, wings, forward, span, .16 * span, flaps, loop_angle, amplitude, rotations, tucked)
+        phase = elapsed / duration
+    else:
+        flaps = 3 if options['motion'] == 'bird_flap_glide' else 0
+        glide_start = float(times[int(np.searchsorted(times, .56 * duration))]) if flaps else 0.
+        phase = np.clip(elapsed / glide_start, 0., 1.) if flaps else np.zeros(len(times))
+        glide = np.clip((elapsed - glide_start) / (duration - glide_start), 0., 1.)
     stroke_strength = .6 + .4 * amplitude
     rhythm = flaps * phase
     stroke = rhythm - np.floor(rhythm)
     pressure = np.sin(np.pi * stroke)**2
-
     rotations = {}
-    spreads = [_glide_wing_spread(rig, chain, math.copysign(1., along) * lateral)
-               for chain, along in zip(wings.values(), extensions)]
+    stroke_axis = forward
+    # The shoulder articulates relative to the pitched trunk. Limit the
+    # whole wing's forward tilt to keep the primary feathers extended laterally.
+    wing_pitch = min(pitch, math.radians(12.))
+    if pitch:
+        back_to_rest = Rotation.from_rotvec(-wing_pitch * lateral)
+        stroke_axis = back_to_rest.apply(forward)
+        spreads = [_glide_wing_spread(rig, chain, side, back_to_rest.apply(UP))
+                   for chain, side in zip(wings.values(), sides)]
     for chain, along, spread in zip(wings.values(), extensions, spreads):
         direction = math.copysign(1., along)
         stroke_profile = ((4., 32., 0., 1.4), (-2.5, 10., .10, .4), (-1., 6., .18, .2))
@@ -537,13 +592,26 @@ def _bird_glide_tracks(rig, detection, times, options):
             lift = np.sin(np.pi * feather_phase)**2
             drift = trim * amplitude * np.sin(math.tau * glide - lag) if not flaps else 0.
             offset = camber - degrees * stroke_strength * lift + drift
-            rotations[index] = _rotation(rig, index, forward, direction * (np.deg2rad(offset) + spread.get(index, 0.)))
+            rest_offset = None
+            if pitch and i == 0:
+                rest_offset = Rotation.from_rotvec((wing_pitch - pitch) * (rig.rest[index].T @ lateral)).as_matrix()
+            rotations[index] = _rotation(rig, index, stroke_axis, direction * (np.deg2rad(offset) + spread.get(index, 0.)),
+                                         rest_offset=rest_offset)
 
     # On a perched rest pose, a full tuck can drag the hindquarters with the feet.
-    tuck_amount = .45 if all(spreads) else 1.
-    leg_tracks, leg_chains = _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure, tuck_amount)
+    tuck_amount = .45 if all(spreads) and not pitch else 1.
+    leg_tracks, leg_chains = _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure, tuck_amount, pitch)
     rotations.update(leg_tracks)
-    rotations[rig.root] = _rotation(rig, rig.root, lateral, np.deg2rad(-1.5 + 2.5 * amplitude * pressure))
+    body_pitch = pitch + np.deg2rad(-1.5 + 2.5 * amplitude * pressure)
+    rotations[rig.root] = _rotation(rig, rig.root, lateral, body_pitch)
+    if neck:
+        # Distribute gaze stabilization along the neck; a hooked bill retains
+        # its natural downward bend while the skull keeps its rest orientation.
+        neck_share = np.linspace(2., 1., len(neck))
+        for joint, share in zip(neck, neck_share / neck_share.sum()):
+            rotations[joint] = _rotation(rig, joint, lateral, -share * body_pitch)
+    if loop:
+        return _in_place_flight(rig, wings, forward, span, .24 * span, flaps, loop_angle, amplitude, rotations, len(leg_chains))
     lift = span * (.24 + .045 * phase**2 * (3. - 2. * phase) + .014 * amplitude * pressure)
     drop = span * min(.13, .020 * (duration - glide_start)) * (.75 + .25 * amplitude)
     descent = drop * (glide if not flaps else glide**2 * (2. - glide))
@@ -557,11 +625,6 @@ def _bird_glide_tracks(rig, detection, times, options):
         flap_count=flaps, glide_start_s=glide_start, glide_duration_s=float(duration - glide_start),
         tucked_legs=len(leg_chains), tucked_leg_chains=leg_chains, wing_chains=copy.deepcopy(wings),
         forward=forward.tolist())
-
-
-def _bird_solve(rig, detection, times, options):
-    solve = _bird_tracks if options['motion'] == 'bird_flight' else _bird_glide_tracks
-    return solve(rig, detection, times, options)
 
 
 def _pulse(phase):
