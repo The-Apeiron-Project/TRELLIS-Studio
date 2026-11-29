@@ -50,6 +50,27 @@ def status(state, stage, progress, **extra):
     write(JOB / 'status.json', record)
     print(f'STAGE {progress}% {stage}', flush=True)
 
+def retire_sampling_owners(pipeline):
+    import weakref
+    spent = ('sparse_structure_flow_model', 'shape_slat_flow_model_512',
+             'shape_slat_flow_model_1024', 'tex_slat_flow_model_1024', 'sparse_structure_decoder')
+    needed = ('shape_slat_decoder', 'tex_slat_decoder')
+    if set(pipeline.models) != set(spent + needed) or pipeline.image_cond_model is None:
+        raise RuntimeError('Unexpected standard 1024 model ownership')
+    if len({id(m) for m in pipeline.models.values()}) != len(spent + needed):
+        raise RuntimeError('Aliased standard 1024 model owners')
+    retired = [weakref.ref(pipeline.models[name]) for name in spent]
+    retired.extend((weakref.ref(pipeline.image_cond_model), weakref.ref(pipeline.image_cond_model.model)))
+    remaining = tuple(weakref.ref(pipeline.models[name]) for name in needed)
+    for name in spent:
+        del pipeline.models[name]
+    pipeline.image_cond_model = None
+    gc.collect()
+    if any(ref() is not None for ref in retired) or any(ref() is not pipeline.models[name] for ref, name in zip(remaining, needed)):
+        raise RuntimeError('Sampling owners still reachable or required decoder changed')
+    return (weakref.ref(pipeline), *remaining)
+
+
 def generate_source(torch):
     status('running', 'Preparing image', 3)
     from PIL import Image, ImageOps
@@ -106,13 +127,16 @@ def generate_source(torch):
         sparse_structure_sampler_params=samplers['structure'],
         shape_slat_sampler_params=samplers['shape'], tex_slat_sampler_params=samplers['texture'],
     )
+    pipeline_refs = ()
+    if pipeline_kind == '1024_cascade' and settings.get('preset') == 'game_d':
+        pipeline_refs = retire_sampling_owners(pipeline)
     mesh = pipeline.decode_and_cleanup(shape, texture, resolution)[0]
     del shape, texture, pipeline
     gc.collect()
     torch.cuda.empty_cache()
     return dict(vertices=mesh.vertices, faces=mesh.faces, attr_volume=mesh.attrs.cpu(),
                 coords=mesh.coords.cpu(), attr_layout=mesh.layout,
-                voxel_size=float(mesh.voxel_size), resolution=int(resolution)), pipeline_kind
+                voxel_size=float(mesh.voxel_size), resolution=int(resolution)), pipeline_kind, pipeline_refs
 
 
 def save_finishing_source(torch, source):
@@ -634,7 +658,12 @@ def main():
         source = load_finishing_source(torch, source_id)
         pipeline_kind = settings.get('pipeline_type')
     else:
-        source, pipeline_kind = generate_source(torch)
+        source, pipeline_kind, pipeline_refs = generate_source(torch)
+        if pipeline_refs:
+            # Stage wrappers hold bound methods until generate_source returns.
+            gc.collect()
+            if any(ref() is not None for ref in pipeline_refs):
+                raise RuntimeError('Decoded pipeline or decoder still reachable')
         if settings.get('keep_finishing_source'):
             save_finishing_source(torch, source)
     resolution = source['resolution']
