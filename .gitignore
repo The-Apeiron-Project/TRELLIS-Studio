@@ -111,6 +111,7 @@
 !/README.md
 !/tests/
 /tests/*
+!/tests/_support.py
 !/tests/pixal3d_sampling.py
 !/tests/pixal3d_generation.py
 !/tests/queue_retry.py
