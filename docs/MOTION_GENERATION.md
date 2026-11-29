@@ -10,7 +10,7 @@ Both engines run locally. Windows Setup offers Kimodo CPU and experimental UniMa
 
 For a dragon with four legs and two wings, open **Creatures** after rigging. **Dragon flap and glide** previews three wingbeats and a glide on the selected model. To compare a generated take, open **My animations**, choose UniMate and describe the flight in the prompt. You can play each saved clip separately under **Added**. The preset defaults to five seconds and UniMate samples two seconds.
 
-For a centaur, use the **Creatures** workspace after rigging. Studio maps its human upper body and its four equine legs separately for UniMate. Compare the generated take with the centaur walk preset on the same model. Use the floor grid to check each hoof as it plants.
+For a centaur, use the **Creatures** workspace after rigging. Studio maps its human upper body and its four equine legs separately for UniMate. Start with **Centaur walk** for planted hooves. On the Santor test, the preset placed all four hooves in sequence. The English-prompt UniMate take with seed 7 moved backward by 5 cm and lowered its hind hooves through the floor by up to 10 cm. Use the floor grid to review generated takes before applying them.
 
 ## Optional UniMate installation on Windows
 
