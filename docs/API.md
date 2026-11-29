@@ -198,6 +198,19 @@ can set name, duration, amplitude and cycle count. Jellyfish swim also accepts
 `status_url`. The operation appends a clip to the same model and uses its
 existing skin and skeleton.
 
+Use the same settings and revision with `POST /models/{id}/creature-motions/preview`
+to try the motion on the loaded model. The response contains the clip name, duration,
+loop flag, root node index (`root_node`), shared key times in seconds and linear animation tracks. Each track addresses
+a glTF node index and transform property and supplies flattened glTF values. Preview
+runs on CPU, leaves the model intact and uses zero generation credits. If the revision
+changes, reload the model and its motion options before trying or saving the clip.
+
+Four more presets fit the existing skin. `quadruped_alert` loops with planted paws.
+`quadruped_walk_stop` ends in a held stance. `bird_glide` keeps the wings extended.
+`bird_flap_glide` makes three wingbeats followed by a glide. For a model's available
+motions, `fixed_cycles` identifies a preset with a fixed count and `loop` selects repeat
+or single playback. The preset catalogue also includes this playback flag.
+
 `quadruped_walk` fits a forward-travelling walk to four separate paws.
 `quadruped_trot` alternates diagonal pairs and defaults to four cycles in four
 seconds. Both verify skinned contacts on flat ground. The result reports root

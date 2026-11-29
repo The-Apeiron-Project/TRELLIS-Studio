@@ -1,6 +1,7 @@
 """CPU-only procedural clips for an existing glTF skin, including planted walks."""
 from collections import defaultdict
 import copy
+from functools import partial
 import hashlib
 import json
 import math
@@ -13,7 +14,7 @@ from scipy.spatial.transform import Rotation
 from creature_rig_detection import detect_creature_glb
 from generated_motion import _write_atomic, append_access, gltf_rig, verify_preservation
 from glb_data import accessor, read
-from quadruped_walk import plan_walk, rest_surface, solve_trot, solve_walk
+from quadruped_walk import plan_walk, rest_surface, solve_alert, solve_trot, solve_walk, solve_walk_stop
 from studio_import import animation_recipe
 
 
@@ -23,25 +24,36 @@ MOTIONS = {
     'test': ('Creature deformation', 'A small anchored deformation loop through the existing joint chains.'),
     'quadruped_walk': ('Quadruped walk', 'A forward walk on flat ground with four-beat footfalls and checked paw contacts.'),
     'quadruped_trot': ('Quadruped trot', 'A forward trot on flat ground with alternating diagonal pairs and checked paw contacts.'),
+    'quadruped_alert': ('Quadruped alert', 'Raise and turn the head while four paws stay planted.'),
+    'quadruped_walk_stop': ('Quadruped walk and stop', 'Walk forward, settle all four paws and hold the final stance.'),
     'quadruped': ('Creature quadruped stride', 'A geometric four-leg stride preview without foot-contact locking.'),
     'serpentine': ('Creature serpentine wave', 'A length-weighted wave along one continuous articulated chain.'),
     'bird_flight': ('Bird flight', 'An in-place flight loop with measured wing chains, coordinated flaps and body lift.'),
+    'bird_glide': ('Bird glide', 'Glide forward on outstretched wings with a gentle descent.'),
+    'bird_flap_glide': ('Bird flap and glide', 'Three coordinated wingbeats lead into a steady forward glide.'),
     'winged': ('Creature wing flap', 'A flap preview for two distinct lateral joint chains.'),
     'swim': ('Creature swim', 'The bell contracts quickly, reopens slowly and sends a delayed wave down the trailing branches.'),
 }
 DEFAULTS = dict(motion='test', duration_s=4., amplitude=1., cycles=2, phase_lag=.45, travel_m=0.)
 LIMITS = dict(duration_s=[2., 12.], amplitude=[.1, 2.], cycles=[1, 4],
               phase_lag=[0., 1.2], travel_m=[0., .35])
-GAIT_SOLVERS = {'quadruped_walk': solve_walk, 'quadruped_trot': solve_trot}
+GAIT_SOLVERS = {'quadruped_walk': solve_walk, 'quadruped_trot': solve_trot,
+                'quadruped_alert': solve_alert, 'quadruped_walk_stop': solve_walk_stop}
+BIRD_MOTIONS = frozenset({'bird_flight', 'bird_glide', 'bird_flap_glide'})
+ONE_SHOT_MOTIONS = frozenset({'quadruped_walk_stop', 'bird_flap_glide'})
+FIXED_CYCLES = {'quadruped_alert': 1, 'bird_glide': 1, 'bird_flap_glide': 3}
+MOTION_DEFAULTS = {
+    'quadruped_trot': {'cycles': 4},
+    'quadruped_alert': {'cycles': 1},
+    'quadruped_walk_stop': {'duration_s': 5.},
+    'bird_flight': {'cycles': 4, 'duration_s': 3.},
+    'bird_glide': {'cycles': 1},
+    'bird_flap_glide': {'cycles': 3, 'duration_s': 5.},
+}
 
 
 def _motion_defaults(motion):
-    settings = {**DEFAULTS, 'motion': motion}
-    if motion in ('quadruped_trot', 'bird_flight'):
-        settings['cycles'] = 4
-    if motion == 'bird_flight':
-        settings['duration_s'] = 3.
-    return settings
+    return {**DEFAULTS, 'motion': motion, **MOTION_DEFAULTS.get(motion, {})}
 
 
 def validate_creature_motion_recipe(value):
@@ -57,6 +69,12 @@ def validate_creature_motion_recipe(value):
                 or key == 'cycles' and type(number) is not int):
             raise ValueError(f'Creature {key} must be between {low:g} and {high:g}.')
         result[key] = int(number) if key == 'cycles' else float(number)
+    if motion in FIXED_CYCLES and result['cycles'] != FIXED_CYCLES[motion]:
+        raise ValueError(f'{MOTIONS[motion][0]} requires {FIXED_CYCLES[motion]} cycles.')
+    if motion == 'quadruped_walk_stop' and result['duration_s'] < max(3., result['cycles'] * 1.25 + .8):
+        raise ValueError('Allow at least 1.25 seconds per walking cycle and 0.8 seconds to hold the final stance.')
+    if motion == 'bird_flap_glide' and result['duration_s'] < 4.:
+        raise ValueError('Allow at least four seconds for three wingbeats and a terminal glide.')
     if result['motion'] != 'swim' and (result['phase_lag'] != .45 or result['travel_m'] != 0):
         raise ValueError('Phase lag and vertical travel are available for swimming only.')
     if 'name' in result:
@@ -312,12 +330,13 @@ def _swimmer(rig):
                 warnings=['Short branches have limited articulation; this clip cannot create joints or fix skin weights.'])
 
 
-def _continuous(values):
+def _continuous(values, *, loop=True):
     values = np.asarray(values, dtype=float)
     for index in range(1, len(values)):
         if values[index-1] @ values[index] < 0:
             values[index] *= -1
-    values[-1] = values[0]
+    if loop:
+        values[-1] = values[0]
     if (not np.isfinite(values).all() or not np.allclose(np.linalg.norm(values, axis=1), 1, atol=1e-6)
             or np.any(np.sum(values[1:]*values[:-1], axis=1) < 0)):
         raise ValueError('The procedural rotation sequence is not finite and continuous.')
@@ -331,7 +350,7 @@ def _rotation(rig, index, axis, angle):
     return _continuous(Rotation.from_matrix(base @ delta).as_quat())
 
 
-def _bird_tracks(rig, detection, times, options):
+def _bird_setup(rig, detection):
     if detection['family'] != 'bird' or detection['status'] != 'detected':
         raise ValueError('Bird flight needs a recognized avian rig with two lateral wings and a forward direction.')
     wings = detection.get('wings') or {}
@@ -356,6 +375,11 @@ def _bird_tracks(rig, detection, times, options):
         raise ValueError('The wings do not extend out to opposite sides.')
     if min(map(abs, extensions)) < .18 * span:
         raise ValueError('A wing is folded inward in the rest pose. Spread both wings before generating flight.')
+    return wings, forward, lateral, extensions, span
+
+
+def _bird_tracks(rig, detection, times, options):
+    wings, forward, lateral, extensions, span = _bird_setup(rig, detection)
     # The lifted rest pose represents an already airborne bird. Timing and bend
     # offsets keep the inner wing and tip from moving as a single rigid flap.
     amplitude = math.tanh(options['amplitude']) / math.tanh(1.)
@@ -385,6 +409,106 @@ def _bird_tracks(rig, detection, times, options):
     return rotations, {rig.root: root_values}, dict(
         flight='flapping', wingspan_m=span, lift_m=lift, cycles=options['cycles'], tucked_legs=tucked,
         wing_chains=copy.deepcopy(wings), forward=forward.tolist())
+
+
+def _leg_tuck_plan(rig, chain, forward, lateral, blocked):
+    """Aim a weighted leg's sagittal segments rearwards without changing their lengths."""
+    if len(chain) < 2 or set(chain) & blocked or not set(chain[1:]) & rig.weighted:
+        return None
+    joints = list(chain)
+    while len(joints) < 8:
+        children = [child for child in rig.children[joints[-1]] if child in rig.influential]
+        if len(children) != 1 or children[0] in blocked:
+            break
+        joints.append(children[0])
+
+    segments = np.array([rig.heads[end] - rig.heads[start] for start, end in zip(joints, joints[1:])])
+    length = np.linalg.norm(segments, axis=1)
+    if np.any(length < 1e-6) or np.dot(segments[0], UP) >= -.35 * length[0]:
+        return None
+    heading = np.arctan2(-segments @ forward, -segments @ UP)
+    angles, poses, cumulative = [], [], 0.
+    rearward_headings = (57., 75., 74., 58., 56.)
+    for index, angle in enumerate(heading):
+        # Draw the lower leg back while leaving the foot slightly down to soften the ankle bend.
+        desired = math.radians(rearward_headings[min(index, len(rearward_headings)-1)])
+        wanted = desired - angle - cumulative
+        limit = math.radians(84. if index == 0 else 55.)
+        change = float(np.clip(math.atan2(math.sin(wanted), math.cos(wanted)), -limit, limit))
+        cumulative += change
+        angles.append(change)
+        poses.append(Rotation.from_rotvec(cumulative * lateral).apply(segments[index]))
+    pose = np.cumsum(poses, axis=0)
+    reach = float(length.sum())
+    if (np.max(pose @ UP) > -.025 * reach or pose[-1] @ UP > -.075 * reach
+            or -pose[-1] @ forward < .60 * reach):
+        return None
+    return joints, angles
+
+
+def _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure):
+    legs = detection.get('legs') or {}
+    if set(legs) != {'left', 'right'} or set(legs['left']) & set(legs['right']):
+        return {}, {}
+    blocked = {rig.root, *(joint for chain in wings.values() for joint in chain)}
+    plans = {side: _leg_tuck_plan(rig, chain, forward, lateral, blocked) for side, chain in legs.items()}
+    if any(plan is None for plan in plans.values()):
+        return {}, {}
+    tracks, chains = {}, {}
+    for side, (joints, angles) in plans.items():
+        chains[side] = joints
+        for index, (joint, angle) in enumerate(zip(joints, angles)):
+            flex = math.radians(1.5 if index == 0 else -.75 if index == 1 else 0.)
+            tracks[joint] = _rotation(rig, joint, lateral, angle + flex * pressure)
+    return tracks, chains
+
+
+def _bird_glide_tracks(rig, detection, times, options):
+    wings, forward, lateral, extensions, span = _bird_setup(rig, detection)
+    elapsed = times.astype(float)
+    duration = elapsed[-1]
+    flaps = 3 if options['motion'] == 'bird_flap_glide' else 0
+    glide_start = float(times[int(np.searchsorted(times, .56 * duration))]) if flaps else 0.
+    phase = np.clip(elapsed / glide_start, 0., 1.) if flaps else np.zeros(len(times))
+    glide = np.clip((elapsed - glide_start) / (duration - glide_start), 0., 1.)
+    amplitude = math.tanh(options['amplitude']) / math.tanh(1.)
+    stroke_strength = .6 + .4 * amplitude
+    rhythm = flaps * phase
+    stroke = rhythm - np.floor(rhythm)
+    pressure = np.sin(np.pi * stroke)**2
+
+    rotations = {}
+    for chain, along in zip(wings.values(), extensions):
+        direction = math.copysign(1., along)
+        for index, camber, degrees, lag, trim in zip(
+                chain, (4., -2.5, -1.), (32., 10., 6.), (0., .10, .18), (1.4, .4, .2)):
+            feather_phase = stroke - lag * np.sin(np.pi * stroke)
+            lift = np.sin(np.pi * feather_phase)**2
+            drift = trim * amplitude * np.sin(math.tau * glide - lag) if not flaps else 0.
+            offset = camber - degrees * stroke_strength * lift + drift
+            rotations[index] = _rotation(rig, index, forward, direction * np.deg2rad(offset))
+
+    leg_tracks, leg_chains = _bird_tucked_legs(rig, detection, forward, lateral, wings, pressure)
+    rotations.update(leg_tracks)
+    rotations[rig.root] = _rotation(rig, rig.root, lateral, np.deg2rad(-1.5 + 2.5 * amplitude * pressure))
+    lift = span * (.24 + .045 * phase**2 * (3. - 2. * phase) + .014 * amplitude * pressure)
+    drop = span * min(.13, .020 * (duration - glide_start)) * (.75 + .25 * amplitude)
+    descent = drop * (glide if not flaps else glide**2 * (2. - glide))
+    travel = span * duration * (.34 + .14 * amplitude)
+    displacement = (travel * elapsed[:, None] / duration * forward + (lift - descent)[:, None] * UP)
+    parent = rig.parents.get(rig.root)
+    linear = rig.world[parent][:3, :3] if parent is not None else np.eye(3)
+    root_values = rig.local[rig.root][:3, 3] + displacement @ np.linalg.inv(linear).T
+    return rotations, {rig.root: root_values.astype('<f4')}, dict(
+        flight='flap_glide' if flaps else 'glide', wingspan_m=span, travel_m=travel, descent_m=drop,
+        flap_count=flaps, glide_start_s=glide_start, glide_duration_s=float(duration - glide_start),
+        tucked_legs=len(leg_chains), tucked_leg_chains=leg_chains, wing_chains=copy.deepcopy(wings),
+        forward=forward.tolist())
+
+
+def _bird_solve(rig, detection, times, options):
+    solve = _bird_tracks if options['motion'] == 'bird_flight' else _bird_glide_tracks
+    return solve(rig, detection, times, options)
 
 
 def _pulse(phase):
@@ -448,10 +572,11 @@ def _solve(rig, data, binary, options):
     gait_solver = GAIT_SOLVERS.get(options['motion'])
     if gait_solver:
         walk = _planned_walk(rig, data, binary, _detect_rig(rig, data, binary))
-        rotations, translations, details = gait_solver(rig, walk, times, options, _continuous)
+        continuous = partial(_continuous, loop=options['motion'] not in ONE_SHOT_MOTIONS)
+        rotations, translations, details = gait_solver(rig, walk, times, options, continuous)
         return times, rotations, translations, scales, details
-    if options['motion'] == 'bird_flight':
-        rotations, translations, details = _bird_tracks(rig, _detect_rig(rig, data, binary), times, options)
+    if options['motion'] in BIRD_MOTIONS:
+        rotations, translations, details = _bird_solve(rig, _detect_rig(rig, data, binary), times, options)
         return times, rotations, translations, scales, details
     if options['motion'] != 'swim':
         for index, (axis, degrees, offset, lift) in PLANNERS[options['motion']](rig).items():
@@ -557,12 +682,13 @@ def creature_motion_capabilities(source):
                     raise ValueError(plan_error)
                 defaults = _motion_defaults(motion)
                 times = np.linspace(0., defaults['duration_s'], round(defaults['duration_s'] * FPS) + 1, dtype='<f4')
-                rotations, translations, _ = GAIT_SOLVERS[motion](rig, plan, times, defaults, _continuous)
+                continuous = partial(_continuous, loop=motion not in ONE_SHOT_MOTIONS)
+                rotations, translations, _ = GAIT_SOLVERS[motion](rig, plan, times, defaults, continuous)
                 animated = rotations.keys() | translations.keys()
-            elif motion == 'bird_flight':
+            elif motion in BIRD_MOTIONS:
                 defaults = _motion_defaults(motion)
                 times = np.linspace(0., defaults['duration_s'], round(defaults['duration_s']*FPS)+1)
-                rotations, translations, _ = _bird_tracks(rig, detection, times, defaults)
+                rotations, translations, _ = _bird_solve(rig, detection, times, defaults)
                 animated = rotations.keys() | translations.keys()
             elif motion == 'swim':
                 plan = _swimmer(rig)
@@ -577,9 +703,16 @@ def creature_motion_capabilities(source):
             reason = ''
         except (ValueError, np.linalg.LinAlgError) as error:
             reason = str(error)
-        entry = dict(id=motion, name=name, description=description, available=not reason, reason=reason)
-        if motion in ('quadruped_trot', 'bird_flight'):
+        entry = dict(id=motion, name=name, description=description, available=not reason, reason=reason,
+                     preview_available=not reason, loop=motion not in ONE_SHOT_MOTIONS)
+        if motion in MOTION_DEFAULTS:
             entry['defaults'] = _motion_defaults(motion)
+        if motion in FIXED_CYCLES:
+            entry['fixed_cycles'] = True
+        if motion == 'quadruped_walk_stop':
+            entry['limits'] = {'duration_s': [3., LIMITS['duration_s'][1]]}
+        if motion == 'bird_flap_glide':
+            entry['limits'] = {'duration_s': [4., LIMITS['duration_s'][1]]}
         result['motions'].append(entry)
     result['available'] = any(item['available'] for item in result['motions'])
     if not result['available']:
@@ -587,13 +720,7 @@ def creature_motion_capabilities(source):
     return result
 
 
-def write_creature_clip(source, destination, recipe):
-    options = validate_creature_motion_recipe(recipe)
-    source, destination = Path(source), Path(destination)
-    if source.resolve() == destination.resolve() or destination.exists():
-        raise ValueError('Write the creature animation to a new staged GLB, preserving the source.')
-    source_hash = _digest(source)
-    before, oldbin, rig = _inspect(source)
+def _plan_clip(before, oldbin, rig, options):
     times, rotations, translations, scales, details = _solve(rig, before, oldbin, options)
     animated = rotations.keys() | translations.keys() | scales.keys()
     if any('matrix' in before['nodes'][index] for index in animated):
@@ -608,6 +735,28 @@ def write_creature_clip(source, destination, recipe):
         base, count = name, 2
         while name in existing:
             name, count = f'{base} {count}', count+1
+    return name, times, rotations, translations, scales, details
+
+
+def preview_creature_clip(source, options, revision):
+    data, binary, rig = _inspect(source)
+    name, times, rotations, translations, scales, _ = _plan_clip(data, binary, rig, options)
+    tracks = [dict(node=index, path=path, values=np.asarray(values, dtype='<f4').ravel().tolist())
+              for path, channels in (('rotation', rotations), ('translation', translations), ('scale', scales))
+              for index, values in channels.items()]
+    return dict(revision=revision, motion=options['motion'], name=name, root_node=rig.root, duration_s=options['duration_s'],
+                loop=options['motion'] not in ONE_SHOT_MOTIONS, times=times.astype('<f4').tolist(), tracks=tracks)
+
+
+def write_creature_clip(source, destination, recipe):
+    options = validate_creature_motion_recipe(recipe)
+    source, destination = Path(source), Path(destination)
+    if source.resolve() == destination.resolve() or destination.exists():
+        raise ValueError('Write the creature animation to a new staged GLB, preserving the source.')
+    source_hash = _digest(source)
+    before, oldbin, rig = _inspect(source)
+    name, times, rotations, translations, scales, details = _plan_clip(before, oldbin, rig, options)
+    animated = rotations.keys() | translations.keys() | scales.keys()
     data, binary = copy.deepcopy(before), bytearray(oldbin)
     time_index = append_access(data, binary, times, 'SCALAR')
     samplers, channels = [], []
@@ -618,20 +767,32 @@ def write_creature_clip(source, destination, recipe):
             samplers.append(dict(input=time_index, output=value_index, interpolation='LINEAR'))
             channels.append(dict(sampler=len(samplers)-1, target=dict(node=index, path=path)))
     saved_recipe = {**options, 'name': name}
-    locomotion = options['motion'] in GAIT_SOLVERS
-    trot = options['motion'] == 'quadruped_trot'
-    bird = options['motion'] == 'bird_flight'
-    motion_metadata = dict(version=5 if bird else 4 if trot else 3 if locomotion else 2 if scales else 1,
-                           recipe=saved_recipe, effective_motion=options['motion'])
+    motion = options['motion']
+    planted = motion in GAIT_SOLVERS
+    locomotion = planted and motion != 'quadruped_alert'
+    trot = motion == 'quadruped_trot'
+    bird = motion in BIRD_MOTIONS
+    gliding = bird and motion != 'bird_flight'
+    new_motion = motion in (ONE_SHOT_MOTIONS | FIXED_CYCLES.keys())
+    root_motion = ('forward_and_vertical' if gliding else 'forward' if locomotion else
+                   'looped_vertical_drift' if bird or options['travel_m'] else 'in_place')
+    version = 6 if new_motion else 5 if bird else 4 if trot else 3 if locomotion else 2 if scales else 1
+    motion_metadata = dict(version=version, recipe=saved_recipe, effective_motion=motion)
+    if new_motion:
+        motion_metadata.update(loop=motion not in ONE_SHOT_MOTIONS, root_node=rig.root)
     if locomotion:
-        motion_metadata.update(root_motion='forward', travel_m=details['travel_m'], stride_m=details['stride_m'])
+        motion_metadata.update(root_motion=root_motion, travel_m=details['travel_m'], stride_m=details['stride_m'])
+    if motion == 'quadruped_walk_stop':
+        motion_metadata['stop_hold_s'] = details['stop_hold_s']
     if trot:
         motion_metadata.update(gait='trot', stance_fraction=details['contact_report']['stance_fraction'],
                                diagonal_pairs=details['contact_report']['diagonal_pairs'],
                                suspension_samples=details['contact_report']['suspension_samples'])
     if bird:
-        motion_metadata.update(flight=details['flight'], root_motion='looped_vertical_drift',
+        motion_metadata.update(flight=details['flight'], root_motion=root_motion,
                                wingspan_m=details['wingspan_m'])
+    if gliding:
+        motion_metadata.update({key: details[key] for key in ('flap_count', 'glide_start_s', 'glide_duration_s', 'travel_m', 'descent_m')})
     data.setdefault('animations', []).append(dict(name=name, samplers=samplers, channels=channels,
                                                   extras={'trellis_creature_motion': motion_metadata}))
     data['buffers'][0]['byteLength'] = len(binary)
@@ -642,10 +803,10 @@ def write_creature_clip(source, destination, recipe):
     final, saved_binary = read(destination)
     verify_preservation(before, oldbin, final, saved_binary)
     limitations = ('Skinned paw contacts are checked on level ground. Review body clearance and limb overlap on the model.'
-                   if locomotion else 'Procedural preview: review deformation. Existing topology, weights and joint count are unchanged; no contact or collision correction.')
-    return dict(clip=name, duration_s=options['duration_s'], effective_motion=options['motion'],
+                   if planted else 'Procedural preview: review deformation. Existing topology, weights and joint count are unchanged; no contact or collision correction.')
+    return dict(clip=name, duration_s=options['duration_s'], effective_motion=motion,
         animated_bones=len(animated), fps=FPS, frames=len(times), recipe=saved_recipe,
-        root_motion='forward' if locomotion else 'looped_vertical_drift' if (bird or options['travel_m']) else 'in_place',
+        root_motion=root_motion, loop=motion not in ONE_SHOT_MOTIONS,
         source_sha256=source_hash, output_sha256=_digest(destination),
         preservation=preservation, **details,
         limitations=limitations)

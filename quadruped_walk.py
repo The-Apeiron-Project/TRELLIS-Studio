@@ -268,13 +268,17 @@ def _trial(rig, walk, cycles, stride, lift, lowering, gait):
         exchange_midpoint = (gait.stance + .5) * .5
         bob = (1. + np.cos(2. * math.tau * (cycles - exchange_midpoint))) * .5
         root_offsets[:, 1] += min(leg.span for leg in walk.legs) * gait.bounce * bob
+    targets, _ = _targets(walk, cycles, stride, lift, gait)
+    return _solve_targets(rig, walk, root_offsets, targets)
+
+
+def _solve_targets(rig, walk, root_offsets, targets, additional_rotations=None):
     parent = rig.parents.get(rig.root)
     linear = rig.world[parent][:3, :3] if parent is not None else np.eye(3)
     root = rig.local[rig.root][:3, 3] + root_offsets @ np.linalg.inv(linear).T
-    targets, _ = _targets(walk, cycles, stride, lift, gait)
     ankles = {leg.role: targets[leg.role] - (leg.rest_samples.mean(axis=0) - rig.heads[leg.paw]) for leg in walk.legs}
     for iteration in range(5):
-        rotations = {}
+        rotations = dict(additional_rotations or {})
         for leg in walk.legs:
             rotations.update(_leg_rotations(rig, leg, root_offsets, ankles[leg.role]))
         skin = _skin_paws(walk, _palette(rig, walk, rotations, root))
@@ -339,14 +343,15 @@ def _trot_report(walk, gait, times, stances, minimum, paws):
                 max_contact_slip_m=max(paw['max_patch_slip_m'] for paw in paws.values()))
 
 
-def _measure(rig, walk, cycles, times, rotations, root, stride, lift, gait):
+def _measure(rig, walk, cycles, times, rotations, root, stride, lift, gait, *, schedule=None, hold_from=None):
     mid = (times[:-1].astype(float) + times[1:]) * .5
     check_times = np.sort(np.r_[times, mid])
     check_cycle = np.interp(check_times, times, cycles)
     check_rotations = {index: Slerp(times, Rotation.from_quat(quats))(check_times).as_matrix()
                        for index, quats in rotations.items()}
     check_root = np.column_stack([np.interp(check_times, times, root[:, axis]) for axis in range(3)])
-    targets, stances = _targets(walk, check_cycle, stride, lift, gait)
+    targets, stances = (_targets(walk, check_cycle, stride, lift, gait) if schedule is None
+                        else schedule(check_cycle))
     palette = _palette(rig, walk, check_rotations, check_root)
     skin = _skin_paws(walk, palette)
     limit = min(leg.span for leg in walk.legs) * .012
@@ -368,6 +373,18 @@ def _measure(rig, walk, cycles, times, rotations, root, stride, lift, gait):
                             stance_samples=int(held.sum()), max_horizontal_error_m=horizontal,
                             max_ground_error_m=vertical, max_patch_slip_m=slip, max_penetration_m=penetration)
     clearance, minimum = _mesh_clearance(walk, palette, limit)
+    if hold_from is not None:
+        hold = check_times >= hold_from
+        if not hold.any() or not all(np.all(stance[hold]) for stance in stances.values()):
+            raise ValueError('All four paws must remain grounded after the stop.')
+        root_slot = rig.joints.index(rig.root)
+        root_positions = (palette[hold, root_slot] @ np.linalg.inv(walk.inverse_bind[root_slot]))[:, :3, 3]
+        root_drift = float(np.max(np.linalg.norm(root_positions - root_positions[0], axis=1)))
+        paw_drift = max(float(np.max(np.linalg.norm(poses[hold] - poses[hold][0], axis=2))) for poses in skin.values())
+        if max(root_drift, paw_drift) > 1e-5:
+            raise ValueError('The quadruped could not maintain a still final pose.')
+        clearance.update(hold_start_s=float(hold_from), hold_duration_s=float(times[-1] - hold_from),
+                         hold_root_drift_m=root_drift, hold_paw_drift_m=paw_drift, hold_feet=4)
     if gait.name == 'trot':
         clearance.update(_trot_report(walk, gait, check_times, stances, minimum, result))
     return dict(mode='planted', ground_y_m=walk.ground, check='skinned mesh at keys and half-frames',
@@ -410,3 +427,132 @@ def solve_trot(rig, walk, times, options, continuous):
     gait_options = (SUSPENDED_TROT_GAIT, TROT_GAIT) if cadence >= .85 and options['amplitude'] >= .65 else (TROT_GAIT,)
     rotations, translations, report = _solve_gait(rig, walk, times, options, continuous, gait_options)
     return rotations, translations, {**report, 'gait': 'trot', 'cycles_per_s': cadence}
+
+
+def _rest_targets(walk, phase):
+    targets, stances = _targets(walk, phase, 0., 0., WALK_GAIT)
+    return targets, {role: np.ones(len(phase), dtype=bool) for role in stances}
+
+
+def _stop_targets(walk, phase, stride, lift, final_phase):
+    """Give each trailing paw a last full swing, then leave its target on the floor."""
+    gait = WALK_GAIT
+    targets, stances = _targets(walk, phase, stride, lift, gait)
+    remaining = 1. - gait.stance
+    for leg in walk.legs:
+        role = leg.role
+        offset = gait.offsets[role]
+        strike = math.floor(final_phase + offset) - offset
+        start = strike - remaining
+        ending = phase >= start
+        swing = np.clip((phase[ending] - start) / remaining, 0., 1.)
+        ease = swing**3 * (10. + swing * (-15. + 6. * swing))
+        previous = strike - 1. + gait.stance * .5
+        progress = previous + (final_phase - previous) * ease
+        centre = leg.rest_samples.mean(axis=0)
+        centre[1] += walk.ground - leg.rest_samples[:, 1].min()
+        targets[role][ending] = (centre + stride * progress[:, None] * walk.forward
+                                 + lift * np.sin(np.pi * swing[:, None])**2 * UP)
+        stances[role][ending] = (phase[ending] <= start + 1e-8) | (phase[ending] >= strike - 1e-8)
+    return targets, stances
+
+
+def _alert_head(rig, walk):
+    # Prefer a weighted independent head/neck branch forward of the two shoulder joints.
+    front = np.mean([rig.heads[leg.hip] for leg in walk.legs if leg.role.startswith('front_')], axis=0)
+    span = min(leg.span for leg in walk.legs)
+    lateral = np.cross(UP, walk.forward)
+    leg_nodes = {leg.hip for leg in walk.legs}
+    body_nodes = {node for hip in leg_nodes for node in _ancestors(rig, hip)}
+    candidates = []
+    for index in rig.influential - body_nodes - leg_nodes:
+        node = index
+        while node is not None and node not in leg_nodes:
+            node = rig.parent[node]
+        if node is not None:
+            continue
+        delta = rig.heads[index] - front
+        if delta @ walk.forward > .04 * span and abs(delta @ lateral) < .22 * span and delta[1] > -.22 * span:
+            candidates.append(index)
+    if not candidates:
+        raise ValueError('The quadruped alert needs a weighted head or neck branch ahead of the paws.')
+    return min(candidates, key=lambda index: ((rig.heads[index] - front) @ walk.forward, index))
+
+
+def _ancestors(rig, index):
+    while (index := rig.parent[index]) is not None:
+        yield index
+
+
+def _joint_turn(rig, index, axis, angles):
+    parent = rig.parents.get(index)
+    parent_basis = rig.rest[parent] if parent is not None else np.eye(3)
+    return parent_basis.T @ Rotation.from_rotvec(angles[:, None] * axis).as_matrix() @ rig.rest[index]
+
+
+def solve_alert(rig, walk, times, options, continuous):
+    head = _alert_head(rig, walk)
+    phase = times.astype(float) / float(times[-1])
+    envelope = np.sin(np.pi * phase)**2
+    intensity = math.tanh(options['amplitude']) / math.tanh(1.)
+    span = min(leg.span for leg in walk.legs)
+    pitch = _joint_turn(rig, head, np.cross(UP, walk.forward), np.deg2rad(-14. * intensity) * envelope)
+    local_head = rig.rest[rig.parents[head]].T @ rig.rest[head]
+    yaw = _joint_turn(rig, head, UP, np.deg2rad(16. * intensity) * envelope * np.sin(math.tau * phase))
+    head_tracks = {head: yaw @ local_head.T @ pitch}
+    head_tracks[head][-1] = head_tracks[head][0]
+    targets, _ = _rest_targets(walk, phase)
+    last_error = None
+    for lowering in (.025, .04, .065):
+        offsets = span * (-lowering + .01 * intensity * envelope[:, None]) * UP
+        try:
+            local_rotations, root = _solve_targets(rig, walk, offsets, targets, head_tracks)
+            rotations = {index: continuous(Rotation.from_matrix(values).as_quat()) for index, values in local_rotations.items()}
+            root = root.astype('<f4')
+            report = _measure(rig, walk, phase, times, rotations, root, 0., 0., WALK_GAIT,
+                              schedule=lambda points: _rest_targets(walk, points))
+        except ValueError as error:
+            last_error = error
+            continue
+        return rotations, {rig.root: root}, dict(travel_m=0., contact_report=report,
+                                               alert_joint=rig.names[head], alert_pitch_degrees=14. * intensity)
+    raise ValueError(f'Unable to maintain four planted paws during the alert motion. {last_error}')
+
+
+def solve_walk_stop(rig, walk, times, options, continuous):
+    duration = float(times[-1])
+    hold_frame = int(np.searchsorted(times, duration - max(.8, .22 * duration), side='right')) - 1
+    hold_from = float(times[hold_frame])
+    progress = np.clip(times.astype(float) / hold_from, 0., 1.)
+    # Integrate a cosine ease-out velocity profile, keeping walking speed steady before braking.
+    braking = np.clip((progress - .62) / .38, 0., 1.)
+    distance = np.minimum(progress, .62) + .19 * (braking + np.sin(np.pi * braking) / np.pi)
+    final_phase = options['cycles']
+    phases = np.minimum(distance / .81, 1.) * final_phase
+    phases[hold_frame:] = final_phase
+    span = min(leg.span for leg in walk.legs)
+    last_error = None
+    for reduction in (1., .8, .62, .45, .32):
+        stride = span * min(WALK_GAIT.stride_limit, WALK_GAIT.stride * options['amplitude']) * reduction
+        lift = span * min(WALK_GAIT.lift_limit, WALK_GAIT.lift * options['amplitude']) * math.sqrt(reduction)
+
+        def schedule(points):
+            return _stop_targets(walk, points, stride, lift, final_phase)
+
+        targets, _ = schedule(phases)
+        for lowering in (.04, .065, .09, .125):
+            offsets = stride * phases[:, None] * walk.forward - span * lowering * UP
+            try:
+                local_rotations, root = _solve_targets(rig, walk, offsets, targets)
+                rotations = {index: continuous(Rotation.from_matrix(values).as_quat())
+                             for index, values in local_rotations.items()}
+                root = root.astype('<f4')
+                report = _measure(rig, walk, phases, times, rotations, root, stride, lift, WALK_GAIT,
+                                  schedule=schedule, hold_from=hold_from)
+            except ValueError as error:
+                last_error = error
+                continue
+            return rotations, {rig.root: root}, dict(stride_m=stride, travel_m=stride * final_phase,
+                contact_report=report, forward=walk.forward.tolist(), stride_reduced=reduction != 1.,
+                stop_hold_s=report['hold_duration_s'])
+    raise ValueError(f'Unable to walk to a stable stop on level ground. {last_error}')

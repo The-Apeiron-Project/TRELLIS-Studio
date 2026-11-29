@@ -84,7 +84,22 @@
 .creature-motion-panel .creature-motion-swim { border-top: 1px solid var(--line); padding-top: 8px; }
 .creature-motion-swim legend { font-size: 11px; color: var(--muted); }
 .creature-motion-panel .creature-motion-reason { color: #d8b47b; }
+.creature-motion-settings .single-field { grid-template-columns: minmax(0, 1fr); }
+#creatureMotionTimingHint { margin-top: 9px; }
 #creatureMotionAdd { width: 100%; justify-content: center; margin-top: 8px; }
+.creature-preset-card .creature-preset-reason { margin: 0 12px 12px; min-height: 0; color: #b9c7ac; font-size: 10px; }
+.creature-motion-trial { position: absolute; inset: 73px auto auto 15px; z-index: 6; display: grid; gap: 10px; width: min(320px, calc(100% - 30px)); padding: 12px; border: 1px solid #6f8a58; border-radius: 12px; background: #17231cee; box-shadow: 0 8px 24px #0005; }
+.creature-trial-copy { min-width: 0; overflow-wrap: anywhere; }
+.creature-trial-copy strong { display: block; color: #e8f5e3; font-size: 13px; }
+.creature-trial-copy p { color: #b3c6aa; font-size: 11px; line-height: 1.45; margin: 5px 0 0; }
+.creature-trial-copy p[data-error] { color: #efbba4; }
+.creature-trial-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.creature-trial-actions button { flex: 1 1 auto; padding: 7px 9px; min-height: 34px; font-size: 11px; }
+@media(max-width: 850px) {
+ .animation-mode #viewport { scroll-margin-top: 65px; }
+ .creature-motion-trial { position: static; flex: none; width: auto; margin: 8px 10px; padding: 10px; box-shadow: none; scroll-margin-top: 65px; }
+ .creature-trial-actions button { min-height: 40px; }
+}
 
 .animation-tracks {
   display: grid;

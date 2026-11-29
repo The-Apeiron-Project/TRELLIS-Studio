@@ -47,7 +47,7 @@ $taskRequired+=@('generated_animations.py','generated_creature_motion.py','gener
     'unimate_runtime.py','unimate_rig.py','unimate_runner.py',
     'web/personal-animation-library.js','web/personal-animation-previews.js','web/personal-animation.css',
     'web/generation-wait.js','web/generation-wait.css','docs/MOTION_GENERATION.md')
-$taskRequired+=@('creature_preset_catalogue.py','web/creature-preset-gallery.js','animations/creature-previews/quadruped.glb',
+$taskRequired+=@('creature_preset_catalogue.py','web/creature-preset-gallery.js','web/creature-trial-playback.js','animations/creature-previews/quadruped.glb',
     'animations/creature-previews/bird.glb','animations/creature-previews/jellyfish.glb',
     'animations/creature-previews/serpentine.glb','animations/creature-previews/NOTICE.md')
 $taskRequired+=@('Install Kimodo.cmd','installer/install_kimodo.py','installer/kimodo-manifest.json',

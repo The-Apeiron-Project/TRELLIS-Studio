@@ -7,14 +7,18 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse
 
-from creature_motion_edit import MOTIONS, validate_creature_motion_recipe
+from creature_motion_edit import MOTIONS, ONE_SHOT_MOTIONS, validate_creature_motion_recipe
 from studio_import import validate_glb
 
 
 PRESETS = (
     ('quadruped_walk', 'quadruped', 'Quadruped', 'Quadruped walk'),
     ('quadruped_trot', 'quadruped', 'Quadruped', 'Quadruped trot'),
+    ('quadruped_alert', 'quadruped', 'Quadruped', 'Quadruped alert'),
+    ('quadruped_walk_stop', 'quadruped', 'Quadruped', 'Quadruped walk and stop'),
     ('bird_flight', 'bird', 'Bird', 'Bird flight'),
+    ('bird_glide', 'bird', 'Bird', 'Bird glide'),
+    ('bird_flap_glide', 'bird', 'Bird', 'Bird flap and glide'),
     ('swim', 'jellyfish', 'Jellyfish', 'Jellyfish swim'),
     ('serpentine', 'serpentine', 'Serpentine', 'Serpentine wave'),
 )
@@ -82,7 +86,7 @@ def catalogue(directory, base='/api/creature-presets'):
         clip_name, description = MOTIONS[id]
         duration = validate_creature_motion_recipe({'motion': id})['duration_s']
         entry = dict(id=id, name=name, family=family, family_label=family_label, description=description,
-                     preview_url=None, clip_name=clip_name, duration_s=duration)
+                     preview_url=None, clip_name=clip_name, duration_s=duration, loop=id not in ONE_SHOT_MOTIONS)
         if files[filename] is not None:
             _, root, durations, version = files[filename]
             entry.update(preview_url=f'{base}/previews/{filename}?v={version}',

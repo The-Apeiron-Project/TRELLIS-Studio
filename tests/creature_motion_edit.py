@@ -10,8 +10,9 @@ from scipy.spatial.transform import Rotation
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from creature_motion_edit import (creature_motion_capabilities, validate_creature_motion_recipe,
-                                  write_creature_clip)
+from creature_motion_edit import (ONE_SHOT_MOTIONS, creature_motion_capabilities,
+                                  preview_creature_clip, validate_creature_motion_recipe, write_creature_clip)
+from creature_rig import CREATURE_MOTIONS, GLB_CREATURE_MOTIONS
 from generated_motion import append_access, append_clip, gltf_rig, write_glb
 from glb_data import accessor, read
 
@@ -54,8 +55,10 @@ def skeleton(kind):
             rows.extend([(wing, 'root', [side*.23, 1.03, .03]),
                          (wing+'_bend', wing, [side*.69, 1.11, .02]),
                          (wing+'_tip', wing+'_bend', [side*1.15, 1.08, -.09]),
-                         (leg, 'root', [side*.13, .56, -.01]),
-                         (leg+'_ankle', leg, [side*.16, .36, .08])])
+                         (leg, 'root', [side*.13, .60, -.01]),
+                         (leg+'_calf', leg, [side*.15, .49, -.05]),
+                         (leg+'_ankle', leg+'_calf', [side*.16, .39, 0]),
+                         (leg+'_toe', leg+'_ankle', [side*.16, .33, .09])])
     elif kind == 'swim':
         rows.extend([('top', 'root', [0, 1.3, 0]), ('crown', 'top', [0, 1.6, 0])])
         for side in (-1, 1):
@@ -140,12 +143,14 @@ def inspect_clip(source, target, expected, duration=4):
         values = accessor(data, binary, sampler['output'])
         assert np.all(np.diff(times) > 0) and times[0] == 0 and times[-1] == duration
         assert np.isfinite(values).all()
-        if expected not in ('quadruped_walk', 'quadruped_trot') or channel['target']['path'] != 'translation':
+        path = channel['target']['path']
+        moving_root = expected in ('quadruped_walk', 'quadruped_trot', 'bird_glide') and path == 'translation'
+        if expected not in ONE_SHOT_MOTIONS and not moving_root:
             assert np.array_equal(values[0], values[-1])
-        if channel['target']['path'] == 'rotation':
+        if path == 'rotation':
             assert np.allclose(np.linalg.norm(values, axis=1), 1, atol=1e-6)
             assert np.all(np.sum(values[1:]*values[:-1], axis=1) >= 0)
-            moving += int(np.max(np.abs(values-values[:1])) > .001)
+        moving += int(np.max(np.abs(values-values[:1])) > .001)
     assert moving > 0
 
 
@@ -241,11 +246,126 @@ def check_planted_locomotion(path, report):
                     np.testing.assert_allclose(np.linalg.norm(matrices[child][:3, 3] - matrices[up][:3, 3]), length, atol=1e-6)
 
 
+def clip_tracks(path):
+    data, binary = read(path)
+    clip = data['animations'][-1]
+    times = accessor(data, binary, clip['samplers'][0]['input']).ravel()
+    tracks = {(channel['target']['node'], channel['target']['path']):
+              accessor(data, binary, clip['samplers'][channel['sampler']]['output'])
+              for channel in clip['channels']}
+    return data, times, tracks
+
+
+def check_alert_and_stop(root, source, caps):
+    alert_file, stop_file = root/'quadruped-alert.glb', root/'quadruped-stop.glb'
+    alert = write_creature_clip(source, alert_file, {'motion': 'quadruped_alert'})
+    inspect_clip(source, alert_file, 'quadruped_alert')
+    assert alert['animated_bones'] > 13 and alert['alert_joint'] == 'neck'
+    assert alert['contact_report']['active_feet_min'] == 4 and alert['travel_m'] == 0
+    assert caps['quadruped_alert']['fixed_cycles'] and caps['quadruped_alert']['loop']
+    assert caps['quadruped_alert']['defaults']['cycles'] == 1 and caps['quadruped_alert']['preview_available']
+    recipe = {'motion': 'quadruped_walk_stop', 'name': 'Walk to a standstill'}
+    preview = preview_creature_clip(alert_file, validate_creature_motion_recipe(recipe), '1'*64)
+    stop = write_creature_clip(alert_file, stop_file, recipe)
+    inspect_clip(alert_file, stop_file, 'quadruped_walk_stop', duration=5)
+    assert stop['travel_m'] > .5 and not stop['loop'] and not caps['quadruped_walk_stop']['loop']
+    contact = stop['contact_report']
+    assert contact['hold_feet'] == 4 and contact['hold_duration_s'] >= .8
+    assert contact['hold_root_drift_m'] < 1e-6 and contact['hold_paw_drift_m'] < 1e-6
+    assert contact['max_mesh_penetration_m'] < .0005
+    data, times, tracks = clip_tracks(stop_file)
+    assert preview['name'] == data['animations'][-1]['name'] == stop['clip'] == recipe['name']
+    assert preview['loop'] is False
+    np.testing.assert_array_equal(times, np.asarray(preview['times'], dtype='<f4'))
+    assert set(tracks) == {(item['node'], item['path']) for item in preview['tracks']}
+    for item in preview['tracks']:
+        np.testing.assert_array_equal(tracks[(item['node'], item['path'])].ravel(), item['values'])
+    settled = times >= contact['hold_start_s']
+    assert all(np.array_equal(values[settled], np.repeat(values[-1:], settled.sum(), axis=0))
+               for values in tracks.values())
+    assert not np.allclose(tracks[(0, 'translation')][0], tracks[(0, 'translation')][-1])
+    assert any(not np.array_equal(values[0], values[-1]) for (_, path), values in tracks.items() if path == 'rotation')
+    live_speed = np.linalg.norm(np.diff(tracks[(0, 'translation')], axis=0), axis=1) / np.diff(times)
+    assert np.mean(live_speed[:15]) > np.mean(live_speed[np.flatnonzero(settled)[0]-12:np.flatnonzero(settled)[0]]) > 0.
+
+
+def check_glides(root, source, caps):
+    for motion, count, duration in [('bird_glide', 0, 4), ('bird_flap_glide', 3, 5)]:
+        assert caps[motion]['available'] and caps[motion]['fixed_cycles'] and caps[motion]['preview_available']
+        output = root/(motion + '.glb')
+        report = write_creature_clip(source, output, {'motion': motion})
+        inspect_clip(source, output, motion, duration=duration)
+        assert report['flap_count'] == count and report['loop'] == (count == 0)
+        assert report['glide_duration_s'] >= 1.5 and report['descent_m'] > 0 and report['travel_m'] > 0
+        data, times, tracks = clip_tracks(output)
+        root_track = tracks[(0, 'translation')]
+        linear = gltf_rig(data)[2][data['scenes'][0]['nodes'][0]][:3, :3]
+        world = root_track @ linear.T
+        forward = np.asarray(report['forward'])
+        assert np.all(np.diff(world @ forward) > 0)
+        glide = times >= report['glide_start_s']
+        assert np.all(np.diff(world[glide, 1]) < 0)
+        np.testing.assert_allclose(world[glide][0, 1] - world[-1, 1], report['descent_m'], atol=1e-6)
+        for chain in report['wing_chains'].values():
+            values = tracks[(chain[0], 'rotation')]
+            bend = (Rotation.from_quat(values[:1]).inv() * Rotation.from_quat(values)).magnitude()
+            flapping = bend > .2
+            assert np.count_nonzero(~flapping[:-1] & flapping[1:]) == count
+            assert np.max(bend[glide]) < np.deg2rad(3.)
+        check_glide_legs(data, tracks, forward, report['tucked_leg_chains'], glide)
+
+
+def check_glide_legs(data, tracks, forward, leg_chains, glide):
+    assert set(leg_chains) == {'left', 'right'}
+    _, _, rest, _, _ = gltf_rig(data)
+    posed = copy.deepcopy(data)
+    for (node, attr), values in tracks.items():
+        posed['nodes'][node][attr] = values[-1].tolist()
+    _, _, world, _, _ = gltf_rig(posed)
+    for chain in leg_chains.values():
+        before = np.stack([rest[joint][:3, 3] for joint in chain])
+        after = np.stack([world[joint][:3, 3] for joint in chain])
+        old_segments, new_segments = np.diff(before, axis=0), np.diff(after, axis=0)
+        original_length = np.linalg.norm(old_segments, axis=1)
+        np.testing.assert_allclose(np.linalg.norm(new_segments, axis=1), original_length, atol=1e-6)
+        span = float(original_length.sum())
+        folded, original = after[-1]-after[0], before[-1]-before[0]
+        assert folded @ forward < -.60 * span and folded[1] < -.05 * span
+        assert -folded[1] < -.62 * original[1] and new_segments[-1] @ forward < 0.
+        for joint in chain[:-1]:
+            values = tracks[(joint, 'rotation')][glide]
+            np.testing.assert_array_equal(values, np.broadcast_to(values[0], values.shape))
+
+
+def check_unweighted_glide_leg(root, source):
+    data, payload = read(source)
+    right = {i for i, node in enumerate(data['nodes']) if node.get('name', '').startswith('leg_1')}
+    index = data['meshes'][0]['primitives'][0]['attributes']['JOINTS_0']
+    entry = data['accessors'][index]
+    view = data['bufferViews'][entry['bufferView']]
+    ids = accessor(data, payload, index).copy()
+    ids[np.isin(ids, list(right))] = 0
+    binary = bytearray(payload)
+    start = view['byteOffset']
+    binary[start:start+view['byteLength']] = ids.astype('<u2').tobytes()
+    modified, output = root/'bird-unweighted-leg.glb', root/'bird-unweighted-leg-gliding.glb'
+    write_glb(modified, data, binary)
+    report = write_creature_clip(modified, output, {'motion': 'bird_glide'})
+    assert report['tucked_legs'] == 0 and not report['tucked_leg_chains']
+    _, _, tracks = clip_tracks(output)
+    assert not any(data['nodes'][index]['name'].startswith('leg_') for index, _ in tracks)
+
+
 def main():
     for bad in ({'motion': []}, {'motion': 'none'}, {'amplitude': False}, {'amplitude': float('nan')},
                 {'cycles': 2.0}, {'duration_s': 1}, {'travel_m': .1}, {'phase_lag': .2},
-                {'name': 'TS_idle_2s'}, {'unknown': True}, {'name': '\n'}, {'amplitude': 10**400}):
+                {'name': 'TS_idle_2s'}, {'unknown': True}, {'name': '\n'}, {'amplitude': 10**400},
+                {'motion': 'bird_flap_glide', 'cycles': 2}, {'motion': 'bird_flap_glide', 'duration_s': 3.9},
+                {'motion': 'quadruped_walk_stop', 'cycles': 4, 'duration_s': 5},
+                {'motion': 'bird_glide', 'cycles': 3}):
         reject(lambda: validate_creature_motion_recipe(bad))
+    new_motions = {'bird_glide', 'bird_flap_glide', 'quadruped_alert', 'quadruped_walk_stop'}
+    assert new_motions <= set(GLB_CREATURE_MOTIONS) and not new_motions & set(CREATURE_MOTIONS)
     with TemporaryDirectory(prefix='trellis-creature-tracks-') as temporary:
         root = Path(temporary)
         for motion, kind in [('test', 'serpentine'), ('quadruped', 'quadruped'), ('quadruped_walk', 'quadruped_walk'),
@@ -283,6 +403,7 @@ def main():
                     {'motion': 'quadruped_trot', 'duration_s': 12., 'cycles': 1, 'amplitude': .1})
                 assert slow['contact_report']['active_feet_min'] == 2
                 assert slow['contact_report']['suspension_samples'] == 0
+                check_alert_and_stop(root, source, {item['id']: item for item in caps['motions']})
             elif motion == 'quadruped':
                 assert not next(item for item in caps['motions'] if item['id'] == 'quadruped_walk')['available']
             elif motion == 'bird_flight':
@@ -295,6 +416,8 @@ def main():
                 root_values = accessor(data, binary, clip['samplers'][channel['sampler']]['output'])
                 assert np.array_equal(root_values[:, (0, 2)], np.zeros((91, 2)))
                 assert np.ptp(root_values[:, 1]) > .05
+                check_glides(root, source, {item['id']: item for item in caps['motions']})
+                check_unweighted_glide_leg(root, source)
             reject(lambda: write_creature_clip(target, root/f'{motion}-duplicate.glb', recipe))
             reject(lambda: write_creature_clip(source, source, recipe))
             named = root/f'{motion}-auto.glb'
@@ -324,8 +447,8 @@ def main():
         assert not creature_motion_capabilities(root/'nonuniform.glb')['available']
         reject(lambda: write_creature_clip(root/'nonuniform.glb', root/'invalid.glb', {'motion': 'swim'}))
         reject(lambda: write_creature_clip(root/'serpentine.glb', root/'wrong-topology.glb', {'motion': 'swim'}))
-    print('PASS: eight procedural motions, exact preservation, walk and trot sole contacts, diagonal support, '
-          'suspension, root motion, no leg stretching, bird flight, bell contraction, looping poses and topology guards.')
+    print('PASS: twelve procedural motions, preservation, planted paws, suspension, a stable stop, three flaps and glide, '
+          'bell contraction, looping poses and topology guards.')
 
 
 if __name__ == '__main__':

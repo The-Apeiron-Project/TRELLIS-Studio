@@ -2,7 +2,7 @@ import {icon} from './card-menu.js?v=2.6.1';
 import {createMotionPreviews} from './authored-previews.js?v=3.4.0';
 import {createPersonalAnimationLibrary} from './personal-animation-library.js?v=creature-presets';
 import {createCreatureRigEditor,isCreatureRig,isCreatureRigDraft} from './creature-rig-editor.js?v=animation-tracks';
-import {createCreatureMotions,detectedCreatureFamily} from './creature-motions.js?v=creature-presets';
+import {createCreatureMotions,detectedCreatureFamily} from './creature-motions.js?v=creature-family-filter';
 import {createRigRefinement} from './rig-refinement.js?v=3';
 
 function creatureSkeletonIcon(){
@@ -16,7 +16,7 @@ function creatureSkeletonIcon(){
  return svg;
 }
 
-export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,rigSetup,creatureViewer,refinementViewer,getClips,playClip}){
+export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,rigSetup,creatureViewer,refinementViewer,getClips,playClip,creatureTrial}){
  const $=id=>document.getElementById(id),data=await api('/api/animations');
  let tab='library';const catalog=data.animations,previews=createMotionPreviews();
  let track='humanoid',trackTarget=null,manualTrack=false;
@@ -58,7 +58,7 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
   $('animationLibraryControls').hidden=visible||Boolean(rigJobId);
   if(visible){previews.clear();personal.setVisible(false,'');creatureMotions.update(getJob(),false);}
  }});
- const creatureMotions=createCreatureMotions({api,canEdit,onCapabilitiesChanged(id){
+ const creatureMotions=createCreatureMotions({api,canEdit,previewViewer:creatureTrial,onCapabilitiesChanged(id){
   if(getJob()?.id===id&&!$('rigPanel').hidden)render();
  },async apply(job,recipe){
   const result=await editClips(job,'POST',recipe,'Creature motion added.',false,
@@ -86,8 +86,10 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
    const preview=loaded?.[index]?.name===expectedName?loaded[index]:null;
    const authored=authoredMotion(name);
    const generated=job.settings?.generated_animation_clips?.find(clip=>clip.clip===name);
-   const duration=preview?.duration??generated?.duration??authored?.duration??job.result?.animation_set?.find(clip=>clip.clip===name)?.duration_s;
-   return {index,name,expectedName,duration,recipeId:authored?.id,playable:!!preview,title:generated?.name||authored?.title||name||`Animation ${index+1}`};
+   const saved=job.result?.animation_set?.find(clip=>clip.clip===name);
+   const duration=preview?.duration??generated?.duration??authored?.duration??saved?.duration_s;
+   const loop=preview?.userData?.trellis_creature_motion?.loop??saved?.loop;
+   return {index,name,expectedName,duration,loop,recipeId:authored?.id,playable:!!preview,title:generated?.name||authored?.title||name||`Animation ${index+1}`};
   });
   const duplicates=new Set(entries.filter((entry,index)=>entries.findIndex(other=>other.title===entry.title)!==index).map(entry=>entry.title));
   return entries.map(entry=>duplicates.has(entry.title)?{...entry,title:`${entry.title} (${entry.index+1})`}:entry);
@@ -151,7 +153,7 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
     if(status.stage)setClipNotice(job.id,status.stage);
     await new Promise(resolve=>setTimeout(resolve,900));
    }
-  }catch(error){setClipNotice(job.id,error.message);return {ok:false,error:error.message};}
+  }catch(error){setClipNotice(job.id,error.message);return {ok:false,error:error.message,status:error.status};}
   finally{
    try{await refresh();}
    finally{submitting=false;render();}
@@ -215,6 +217,7 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
   $('cancelRigSetup').textContent=step===0?'Cancel':'Back';
  }
  function closeRig(){
+  creatureMotions.cancelPreview();
   document.body.classList.remove('rig-preparing');rigSetup?.close();rigJobId=null;savedLandmarks=null;
   $('rigSetup').hidden=true;
    refinement.close();
@@ -281,7 +284,7 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
    heading.append(icon('motion'),title);
    if(Number.isFinite(clip.duration)&&clip.duration>0){
     const time=document.createElement('span');
-    time.textContent=clip.duration.toLocaleString('en-US',{maximumFractionDigits:2})+' s';
+    time.textContent=clip.duration.toLocaleString('en-US',{maximumFractionDigits:2})+' s'+(clip.loop===false?' · Plays once':'');
     heading.append(time);
    }
    const actions=document.createElement('div');actions.className='added-motion-actions';
@@ -452,7 +455,7 @@ export async function createAnimationStudio({api,getJob,isBusy,startJob,refresh,
     refinementAvailable=status.features?.includes('rig_refinement')===true;
   },
   modelLoaded(){
-    if(refinementAvailable||isCreatureRigDraft(getJob())||tab==='added'||!Array.isArray(getJob()?.media?.animation_items))render();
+    if(refinementAvailable||isCreatureRigDraft(getJob())||tab==='added'||tab==='creature'||!Array.isArray(getJob()?.media?.animation_items))render();
   },
   update(){
    const job=getJob();

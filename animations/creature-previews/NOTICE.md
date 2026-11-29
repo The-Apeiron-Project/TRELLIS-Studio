@@ -4,8 +4,8 @@
 
 `quadruped.glb` adapts the [Khronos Fox sample](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox). PixelMannen's model uses [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Tomkranis's rig and original animation and the glTF conversion by AsoboStudio and scurest use [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-The preview scales the model to metres and uses an untextured material. It retains the Fox rest rig and uses the two TRELLIS Studio procedural clips, `Quadruped walk` and `Quadruped trot`.
+The preview scales the model to metres and uses an untextured material. It retains the Fox rest rig and uses four TRELLIS Studio procedural clips. Walk, trot, alert, and walk and stop.
 
 ## Bird, jellyfish and serpentine
 
-`bird.glb`, `jellyfish.glb` and `serpentine.glb` use original demonstration geometry made for TRELLIS Studio. The bird uses a UniRig skeleton. Each model features the corresponding TRELLIS Studio procedural clip.
+`bird.glb`, `jellyfish.glb` and `serpentine.glb` use original demonstration geometry made for TRELLIS Studio. The bird uses a UniRig skeleton and includes flapping flight, glide, and flap and glide. The other two models each include one TRELLIS Studio procedural clip.

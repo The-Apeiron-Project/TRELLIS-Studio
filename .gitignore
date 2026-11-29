@@ -490,7 +490,10 @@
 !/creature_motion_edit.py
 !/web/creature-motions.js
 !/web/creature-preset-gallery.js
+!/web/creature-trial-playback.js
+!/tests/creature-trial-playback.mjs
 !/tests/creature_motion_edit.py
+!/tests/creature_preset_catalogue.py
 !/tests/creature_rig_detection.py
 
 # Optional native ComfyUI workflow profiles. Runtimes and weights stay local.

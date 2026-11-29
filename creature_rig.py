@@ -8,8 +8,9 @@ from unicodedata import category
 MAX_CREATURE_BONES = 512
 MAX_CREATURE_EDIT_BYTES = 1024 * 1024
 PLANTED_QUADRUPED_MOTIONS = ('quadruped_walk', 'quadruped_trot')
-GLB_CREATURE_MOTIONS = (*PLANTED_QUADRUPED_MOTIONS, 'bird_flight')
-CREATURE_MOTIONS = ('none', 'test', 'quadruped', *GLB_CREATURE_MOTIONS, 'serpentine', 'winged')
+GLB_CREATURE_MOTIONS = (*PLANTED_QUADRUPED_MOTIONS, 'bird_flight',
+                        'quadruped_alert', 'quadruped_walk_stop', 'bird_glide', 'bird_flap_glide')
+CREATURE_MOTIONS = ('none', 'test', 'quadruped', *PLANTED_QUADRUPED_MOTIONS, 'bird_flight', 'serpentine', 'winged')
 REVISION = re.compile(r'[a-f0-9]{64}')
 
 
