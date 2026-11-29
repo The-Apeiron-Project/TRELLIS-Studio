@@ -11,7 +11,7 @@
 
 Generate textured characters, props and architecture. Refine materials and geometry, rig humanoids and creatures, then export to Blender, Unity or Unreal Engine. TRELLIS Studio is an independent community application built around **Microsoft TRELLIS.2** and **UniRig**. The Studio code is [MIT licensed](LICENSE).
 
-> **New in 3.15.4.** Reposition joints on a skinned humanoid and preview the deformation, browse five animated creature presets, or generate motion with the optional UniMate engine. Creature rigs and animation tools are still in active development. [Full release notes](docs/RELEASE_3.15.4.md)
+> **New in 3.16.0.** Try 17 animated presets on eight creature families. Preview a walk, swim or flight on your own rig before saving it. UniMate remains experimental for creatures. This update also fixes a Windows certificate error during component downloads. [Full release notes](docs/RELEASE_3.16.0.md)
 
 ## Get started
 
@@ -220,19 +220,21 @@ Studio suggests **Quadruped walk** when it recognizes four supporting leg chains
 You can also choose **Quadruped trot**. The selected gait is fitted to the
 skinned paws on flat ground. The rig stays available if the paw checks leave
 the gait unavailable. Studio suggests **Bird flight** when it recognizes two
-articulated wings and the bird's forward direction. Start with the wings spread
-in the rest pose. The deformation check and the earlier stride, serpentine
+articulated wings and the bird's forward direction. Flight presets also fit
+compatible perched rigs with hanging wings. The deformation check and the earlier stride, serpentine
 and wing-flap previews remain selectable.
 
 In **Creatures → Presets**, play animated reference cards for quadrupeds, birds,
-jellyfish and serpentine rigs. To use a preset, select a compatible rig and choose
-**Use preset**. Adjust duration, cycle count and intensity before saving the clip
-on the selected model. **Creature swim** also offers wave delay and vertical
+serpents, jellyfish, fish, six-legged insects, dragons and centaurs. Select a
+compatible rig and choose **Try on my model**. Use the floor grid to check contacts,
+then choose **Add to model** to save the clip or **Cancel preview** to discard the trial.
+Motion settings include duration, cycle count and intensity where supported.
+**Creature swim** also offers wave delay and vertical
 travel. Independent tentacle motion depends on the rig bones and skin weights.
 Review the saved clip in **Added**.
 
-Compatible imported GLBs use their embedded skeleton. Studio can recognize birds
-and quadrupeds from their rigs and list compatible recipes. **Quadruped walk** places the paws in four beats.
+Compatible imported GLBs use their embedded skeleton. Studio checks the rig
+and skin to determine which recipes fit. **Quadruped walk** places the paws in four beats.
 **Quadruped trot** alternates diagonal pairs and defaults to four cycles in four
 seconds. Both procedural clips carry forward root motion and check the skinned
 paw contacts. Accumulate root displacement between repeats for continuous forward
@@ -243,7 +245,7 @@ and skin weights.
 
 The library uses the **free Standard editions** of Quaternius Universal Animation Libraries 1 and 2 under **CC0-1.0**. Entries cover locomotion, crouching, jumping, a ledge climb with root motion, interactions, combat, reactions and emotes. Card previews show each motion on its source mannequin. The retargeter adapts timing, body and finger rotations, and root travel to the fitted rig. Review grips, foot contacts, props and transitions on the target character.
 
-**My animations** saves generated clips as playable cards. **Kimodo** runs on CPU and makes reusable humanoid motions from 2 to 10 seconds. **UniMate** generates an approximately two-second clip at 30 fps for a compatible humanoid, bird or quadruped rig. Its saved motion can be applied to the same rest skeleton.
+**My animations** saves generated clips as playable cards. **Kimodo** runs on CPU and makes reusable humanoid motions from 2 to 10 seconds. **UniMate** generates an approximately two-second clip at 30 fps for a compatible humanoid, bird, quadruped, four-legged dragon or centaur rig. Its saved motion can be applied to the same rest skeleton. Creature generation is experimental. Check ground contacts, posture and timing in the preview.
 
 Choose **Add to model** to append the saved motion to the selected rig without another generation. **Delete animation** removes a personal card from the library. Clips already added to a model remain in **Added**. On Server, successful generation costs a standard account one credit. Applying a saved motion costs zero credits. [Motion generation guide](docs/MOTION_GENERATION.md)
 

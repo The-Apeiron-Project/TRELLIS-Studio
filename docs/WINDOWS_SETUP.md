@@ -207,8 +207,8 @@ configuration.
 When Python reports a certificate validation error for a pinned component
 download, Setup can retry through Windows' system curl and its Schannel
 certificate validation. The retry uses HTTPS and still checks the pinned size
-and SHA-256 before accepting the file. The published Setup 3.15.4 predates this
-fallback.
+and SHA-256 before accepting the file. This fallback is available in Windows
+Setup 3.16.0 and later.
 
 If certificate validation still fails, check the Windows date and time and
 install outstanding Windows updates. On a managed network, ask your network
